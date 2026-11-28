@@ -1,0 +1,17 @@
+{
+  "name": "@ember/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@ember/shared": "*",
+    "pixi.js": "^8.6.0"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}

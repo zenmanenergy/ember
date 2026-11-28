@@ -1,0 +1,79 @@
+// F4 performance and debug readout (bottom left) and the controls hint (bottom right).
+
+import { el } from './dom';
+
+export interface DebugInfo {
+  fps: number;
+  tick: number;
+  units: number;
+  selected: number;
+  pingMs: number | null;
+  /** Total bytes received from the server so far. */
+  bytesReceived: number;
+  layout: string;
+  mapSize: number;
+  seed: number;
+  mapHashOk: boolean;
+  zoom: number;
+  hoverTile: { x: number; y: number; terrain: string; object: string } | null;
+}
+
+const UPDATE_INTERVAL_MS = 250;
+
+export class DebugOverlay {
+  readonly root: HTMLDivElement;
+  readonly help: HTMLDivElement;
+  private lastUpdate = 0;
+  /** Received data rate, averaged over a few seconds. */
+  private rateBytes = 0;
+  private rateTime = 0;
+  private rate = 0;
+
+  constructor() {
+    this.root = el('div', { class: 'debug' });
+    this.help = el(
+      'div',
+      { class: 'help' },
+      'Left click / drag: select    Right click: move, attack, hunt, gather, build, rally    Double click: all of a type',
+      el('br'),
+      'Q W E R T / A D F G H: panel buttons    S: stop    Ctrl+1-9: group    Esc: cancel',
+      el('br'),
+      'Arrows / screen edge / middle drag: scroll    Wheel: zoom    Space: your Hearth',
+      el('br'),
+      'F1: grid    F2: paths    F3: fog (view only)    F4: debug info',
+    );
+  }
+
+  get visible(): boolean {
+    return this.root.style.display !== 'none';
+  }
+
+  set visible(visible: boolean) {
+    this.root.style.display = visible ? '' : 'none';
+  }
+
+  /** Updates the text a few times per second (updating every frame wastes time on layout). */
+  update(now: number, info: DebugInfo): void {
+    if (!this.visible || now - this.lastUpdate < UPDATE_INTERVAL_MS) return;
+    this.lastUpdate = now;
+    if (now - this.rateTime >= 2000) {
+      if (this.rateTime > 0) this.rate = (info.bytesReceived - this.rateBytes) / ((now - this.rateTime) / 1000);
+      this.rateBytes = info.bytesReceived;
+      this.rateTime = now;
+    }
+    const hover = info.hoverTile
+      ? `${info.hoverTile.x}, ${info.hoverTile.y}  ${info.hoverTile.terrain}${info.hoverTile.object ? ` + ${info.hoverTile.object}` : ''}`
+      : '-';
+    this.root.textContent = [
+      `FPS        ${info.fps.toFixed(0)}`,
+      `Tick       ${info.tick}`,
+      `Units      ${info.units} in view, ${info.selected} selected`,
+      `Ping       ${info.pingMs === null ? '-' : `${info.pingMs.toFixed(0)} ms`}`,
+      `Data       ${(this.rate / 1024).toFixed(1)} KB/s`,
+      `Map        ${info.layout}  ${info.mapSize}x${info.mapSize}  seed ${info.seed}`,
+      `Map check  ${info.mapHashOk ? 'OK' : 'MISMATCH'}`,
+      `Zoom       ${info.zoom.toFixed(2)}`,
+      `Tile       ${hover}`,
+    ].join('\n');
+  }
+}

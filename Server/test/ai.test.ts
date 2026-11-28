@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest';
+import { TICK_RATE } from '@ember/shared';
+import type { ServerMessage } from '@ember/shared';
+import { replay, fingerprint, runHeadless } from '../src/ai/headless';
+import { parseCommand } from '../src/net/validate';
+import { Room } from '../src/rooms/room';
+import { Match } from '../src/match';
+import { createMapSettings, generateMap } from '@ember/shared';
+import type { Connection } from '../src/net/connection';
+
+const LONG = 120_000;
+const minutes = (ticks: number) => ticks / TICK_RATE / 60;
+
+describe('AI players', () => {
+  it(
+    'grows its economy, reaches the Stone era and beats a player who does nothing',
+    () => {
+      const result = runHeadless({ seed: 11, players: ['normal', 'idle'], maxMinutes: 25 });
+      const ai = result.players[0]!;
+      expect(result.winners).toEqual([1]);
+      expect(ai.era).toBe(2);
+      expect(minutes(result.eraTicks[1]!)).toBeLessThan(9);
+      expect(ai.villagers).toBeGreaterThanOrEqual(20);
+    },
+    LONG,
+  );
+
+  it(
+    'only sends commands that pass the same checks as a human player',
+    () => {
+      const result = runHeadless({ seed: 12, players: ['hard', 'easy'], maxMinutes: 12 });
+      expect(result.log.commands.length).toBeGreaterThan(100);
+      for (const { command } of result.log.commands) expect(parseCommand(command)).toEqual(command);
+      const kinds = new Set(result.log.commands.map((record) => record.command.type));
+      for (const kind of ['gather', 'place', 'train', 'advance', 'move', 'attack']) expect(kinds.has(kind as never)).toBe(true);
+    },
+    LONG,
+  );
+
+  it(
+    'plays the same match every time from a seed, and the command log replays it exactly',
+    () => {
+      const a = runHeadless({ seed: 13, players: ['normal', 'hard'], maxMinutes: 10 });
+      const b = runHeadless({ seed: 13, players: ['normal', 'hard'], maxMinutes: 10 });
+      expect(a.log.fingerprint).toBe(b.log.fingerprint);
+      expect(a.log.commands.length).toBe(b.log.commands.length);
+      // Through JSON, as the runner saves it.
+      const world = replay(JSON.parse(JSON.stringify(a.log)));
+      expect(fingerprint(world)).toBe(a.log.fingerprint);
+    },
+    LONG,
+  );
+
+  it(
+    'Normal beats Easy',
+    () => {
+      const result = runHeadless({ seed: 14, players: ['easy', 'normal'], maxMinutes: 45 });
+      expect(result.winners).toEqual([2]);
+      expect(result.tickMs.p99).toBeLessThan(10);
+    },
+    LONG,
+  );
+});
+
+/** A stand-in for a browser connection that records what it's sent. */
+function fakeConnection(id: number, name: string): Connection & { sent: ServerMessage[] } {
+  const sent: ServerMessage[] = [];
+  return { id, name, room: null, sent, send: (message: ServerMessage) => sent.push(message) } as unknown as Connection & {
+    sent: ServerMessage[];
+  };
+}
+
+function lastState(connection: { sent: ServerMessage[] }) {
+  const states = connection.sent.filter((m) => m.t === 'roomState');
+  const last = states[states.length - 1];
+  return last?.t === 'roomState' ? last.players : [];
+}
+
+describe('computer players in the lobby', () => {
+  it('only the host adds, changes and removes them, and the match starts with them', () => {
+    const room = new Room('TEST');
+    const host = fakeConnection(9001, 'Steve');
+    const guest = fakeConnection(9002, 'Bob');
+    room.add(host);
+    room.add(guest);
+
+    room.addAi(guest, 'hard');
+    expect(lastState(host).length).toBe(2);
+    expect(guest.sent.some((m) => m.t === 'error')).toBe(true);
+
+    room.addAi(host, 'easy');
+    room.addAi(host, 'normal');
+    const players = lastState(guest);
+    expect(players.length).toBe(4);
+    const [first, second] = players.filter((p) => p.ai);
+    expect(first?.ai).toBe('easy');
+    expect(first?.name).not.toBe(second?.name);
+
+    room.setAi(host, first!.id, 'hard');
+    room.removeAi(host, second!.id);
+    expect(lastState(guest).filter((p) => p.ai).map((p) => p.ai)).toEqual(['hard']);
+    expect(room.playerCount).toBe(3);
+    expect(room.humanCount).toBe(2);
+
+    room.start(host);
+    const start = host.sent.find((m) => m.t === 'matchStart');
+    expect(start?.t === 'matchStart' && start.players.filter((p) => p.ai).length).toBe(1);
+    // Lobby changes are over once playing.
+    room.addAi(host, 'easy');
+    expect(room.playerCount).toBe(3);
+    room.stop();
+  });
+});
+
+describe('computer players on the server', () => {
+  it(
+    'play inside a real match: their commands go through the match loop like anyone else\'s',
+    () => {
+      const settings = createMapSettings(15, 3);
+      const sent: Array<{ playerId: number; message: ServerMessage }> = [];
+      const match = new Match(
+        generateMap(settings),
+        [
+          { id: 1, name: 'Steve', color: 0, slot: 0 },
+          { id: 2, name: 'Flint', color: 0, slot: 1, ai: 'normal' },
+          { id: 3, name: 'Ochre', color: 0, slot: 2, ai: 'easy' },
+        ],
+        (playerId, message) => sent.push({ playerId, message }),
+        settings.seed,
+      );
+      // Run the loop by hand: 8 minutes of ticks.
+      const step = (match as unknown as { step(): void }).step.bind(match);
+      for (let i = 0; i < 8 * 60 * TICK_RATE; i++) step();
+      const world = match.world;
+      const players = new Map(world.players.map((p) => [p.id, p]));
+      expect(players.get(2)!.era).toBe(2);
+      // Only the person gets snapshots; everyone hears about eras.
+      expect(sent.every((s) => s.playerId === 1)).toBe(true);
+      expect(sent.some((s) => s.message.t === 'era')).toBe(true);
+      const aiUnits = [...world.units.values()].filter((u) => u.owner === 2).length;
+      expect(aiUnits).toBeGreaterThan(25);
+    },
+    LONG,
+  );
+});

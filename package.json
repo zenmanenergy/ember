@@ -1,0 +1,31 @@
+{
+  "name": "ember",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ember - a browser-based multiplayer real-time strategy game",
+  "type": "module",
+  "workspaces": [
+    "Shared",
+    "Server",
+    "Client"
+  ],
+  "scripts": {
+    "dev": "node tools/dev.mjs",
+    "build": "npm run build --workspace Client && npm run build --workspace Server",
+    "start": "node Server/dist/main.js",
+    "typecheck": "tsc -p Shared && tsc -p Shared/test && tsc -p Server && tsc -p Server/test && tsc -p Client && tsc -p tools/headless && tsc -p tools/atlas",
+    "test": "vitest run",
+    "headless": "tsx tools/headless/run.ts",
+    "stress": "tsx tools/headless/stress.ts",
+    "atlas": "tsx tools/atlas/run.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "sharp": "^0.35.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
