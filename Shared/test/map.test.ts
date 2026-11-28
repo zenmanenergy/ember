@@ -41,21 +41,28 @@ describe('map generation', () => {
   });
 
   it('terrain and objects are identical under every symmetry transform', () => {
+    // Millions of cells are compared, so mismatches are collected and checked
+    // once: an expect() per cell made this test take seconds on a small server.
     for (const seed of SEEDS) {
       for (const players of PLAYER_COUNTS) {
         const map = generateMap(createMapSettings(seed, players));
         const { size } = map;
         const m = size - 1;
         const cells = objectAt(map);
+        const mismatches: string[] = [];
         for (const transform of transformsFor(map.settings.layout)) {
           for (let y = 0; y < size; y++) {
             for (let x = 0; x < size; x++) {
               const [tx, ty] = transform(x, y, m);
-              expect(map.tiles[ty * size + tx]).toBe(map.tiles[y * size + x]);
-              expect(cells.get(ty * size + tx)).toBe(cells.get(y * size + x));
+              const terrainDiffers = map.tiles[ty * size + tx] !== map.tiles[y * size + x];
+              const objectDiffers = cells.get(ty * size + tx) !== cells.get(y * size + x);
+              if ((terrainDiffers || objectDiffers) && mismatches.length < 5) {
+                mismatches.push(`seed ${seed}, ${players} players: (${x}, ${y}) vs (${tx}, ${ty})`);
+              }
             }
           }
         }
+        expect(mismatches).toEqual([]);
       }
     }
   });
