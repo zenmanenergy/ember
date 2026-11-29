@@ -193,7 +193,13 @@
   }
  },
  "terrain": {
-  "grass": 3
+  "deep_water": 4,
+  "dirt": 4,
+  "forest_floor": 4,
+  "grass": 4,
+  "rocky": 4,
+  "sand": 4,
+  "shallow_water": 4
  },
  "effects": {},
  "projectiles": [],
