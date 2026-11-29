@@ -1,7 +1,7 @@
 // Where the AI puts new buildings: the nearest open spot to a point, with a
 // one-tile gap to other buildings so nothing gets boxed in.
 
-import { checkPlacement } from '@ember/shared';
+import { checkPlacement, nearProblem, shoreTiles } from '@ember/shared';
 import type { SimPlayer, World } from '@ember/shared';
 
 /** Tiles covered by buildings (any owner), so the gap check can ignore trees and rocks. */
@@ -25,6 +25,10 @@ export interface SpotOptions {
   gap?: boolean;
   /** Prefer spots on the side facing this point (for towers facing the enemy). */
   facing?: { x: number; y: number };
+  /** Docks: only spots on the shore of open water. */
+  coast?: boolean;
+  /** Building kind, for buildings that must be near another (Farms by a Granary). */
+  kind?: number;
 }
 
 /**
@@ -53,6 +57,8 @@ export function findSpot(
         const x = Math.floor(cx - half) + dx;
         const y = Math.floor(cy - half) + dy;
         if (checkPlacement(world.map, world.grid, player.explored, x, y, size) !== null) continue;
+        if (options.coast && shoreTiles(world.map, world.water, x, y, size).length === 0) continue;
+        if (options.kind !== undefined && nearProblem(world, player.id, options.kind, x, y) !== null) continue;
         if (taken && touches(taken, mapSize, x, y, size)) continue;
         let score = ring;
         if (options.facing) {

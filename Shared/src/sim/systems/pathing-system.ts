@@ -7,15 +7,34 @@
 // search plus many tiny ones. Queued searches run within a shared node budget
 // per tick, so a big army order never causes a long tick.
 
-import { PATH_BUDGET_PER_TICK, PATH_MAX_EXPANDED } from '../constants';
+import { PATH_BUDGET_PER_TICK, PATH_MAX_EXPANDED, POCKET_CELLS } from '../constants';
 import { formationSlots } from '../formation';
 import type { PathResult } from '../../path/pathfinder';
+import type { PassGrid } from '../../path/grid';
+import { gridOf, isNaval, pathfinderOf } from '../naval';
 import type { Unit, World } from '../world';
 
 export function issueMove(world: World, units: Unit[], goalX: number, goalY: number): void {
+  // Ships, Barbarians (forests open) and other land units find their way on
+  // different grids, so they move as separate groups.
+  const groups = new Map<PassGrid, Unit[]>();
+  for (const unit of units) {
+    const grid = gridOf(world, unit);
+    const group = groups.get(grid);
+    if (group) group.push(unit);
+    else groups.set(grid, [unit]);
+  }
+  for (const group of groups.values()) moveGroup(world, group, goalX, goalY);
+}
+
+/** Moves units that all use the same grid (all ships, or all land units). */
+function moveGroup(world: World, units: Unit[], goalX: number, goalY: number): void {
   if (units.length === 0) return;
+  const grid = gridOf(world, units[0] as Unit);
+  const pathfinder = pathfinderOf(world, units[0] as Unit);
   const group = world.nextGroupId++;
-  const slots = formationSlots(units, goalX, goalY, world.grid);
+  for (const unit of units) escapePocket(world, unit, goalX, goalY);
+  const slots = formationSlots(units, goalX, goalY, grid);
 
   for (const unit of units) {
     const slot = slots.get(unit.id) ?? [goalX, goalY];
@@ -25,6 +44,7 @@ export function issueMove(world: World, units: Unit[], goalX: number, goalY: num
     unit.pathPending = false;
     unit.repaths = 0;
     unit.stuckTicks = 0;
+    unit.stuckIndex = -1;
     unit.arrivedGroup = 0;
   }
 
@@ -56,7 +76,8 @@ export function issueMove(world: World, units: Unit[], goalX: number, goalY: num
 
   const leaderOrder = leader.order;
   if (!leaderOrder) return;
-  const result = world.pathfinder.find(leader.x, leader.y, leaderOrder.goalX, leaderOrder.goalY, radius, PATH_MAX_EXPANDED);
+  grid.mover = leader.owner; // Own gates are open to these units (see PassGrid.mover).
+  const result = pathfinder.find(leader.x, leader.y, leaderOrder.goalX, leaderOrder.goalY, radius, PATH_MAX_EXPANDED);
   world.pathBudgetUsed += result.expanded;
   setPath(world, leader, result);
 
@@ -65,13 +86,14 @@ export function issueMove(world: World, units: Unit[], goalX: number, goalY: num
     const tail = result.complete ? joinLeaderPath(unit, result.waypoints, unit.order.goalX, unit.order.goalY) : null;
     if (!tail) {
       requestPath(world, unit);
-    } else if (world.grid.hasClearance(unit.x, unit.y, tail[0] as number, tail[1] as number, unit.radius)) {
+    } else if (grid.hasClearance(unit.x, unit.y, tail[0] as number, tail[1] as number, unit.radius)) {
       setPath(world, unit, { waypoints: tail, complete: true, expanded: 0 });
     } else {
       unit.pathTail = tail;
       requestPath(world, unit, true);
     }
   }
+  grid.mover = -1;
 }
 
 export function stopUnit(unit: Unit): void {
@@ -99,24 +121,53 @@ export function pathingSystem(world: World): void {
     const unit = world.units.get(id);
     if (!unit || !unit.pathPending || !unit.order) continue;
 
+    escapePocket(world, unit, unit.order.goalX, unit.order.goalY);
+    const grid = gridOf(world, unit);
+    const pathfinder = pathfinderOf(world, unit);
     const tail = unit.pathTail;
     unit.pathTail = null;
     if (tail) {
       // Short search to where this unit joins the leader's path.
       const tx = tail[0] as number;
       const ty = tail[1] as number;
-      const local = world.pathfinder.find(unit.x, unit.y, tx, ty, unit.radius, PATH_MAX_EXPANDED);
+      grid.mover = unit.owner;
+      const local = pathfinder.find(unit.x, unit.y, tx, ty, unit.radius, PATH_MAX_EXPANDED);
+      grid.mover = -1;
       world.pathBudgetUsed += local.expanded;
       if (local.complete && local.waypoints.at(-2) === tx && local.waypoints.at(-1) === ty) {
         setPath(world, unit, { waypoints: [...local.waypoints, ...tail.slice(2)], complete: true, expanded: 0 });
         continue;
       }
     }
-    const result = world.pathfinder.find(unit.x, unit.y, unit.order.goalX, unit.order.goalY, unit.radius, PATH_MAX_EXPANDED);
+    grid.mover = unit.owner;
+    const result = pathfinder.find(unit.x, unit.y, unit.order.goalX, unit.order.goalY, unit.radius, PATH_MAX_EXPANDED);
+    grid.mover = -1;
     world.pathBudgetUsed += result.expanded;
     setPath(world, unit, result);
   }
   if (processed > 0) world.pathQueue.splice(0, processed);
+}
+
+/**
+ * A unit shut in a tiny pocket (one or a few tiles walled in by trees or
+ * stone, open only through a diagonal gap no path may use) hops to the open
+ * ground next to it, preferring the side its goal is on. Collisions keep
+ * units from being pushed into pockets and free any idle ones; this covers a
+ * unit given an order while it's in one.
+ */
+export function escapePocket(world: World, unit: Unit, goalX: number, goalY: number): void {
+  const grid = gridOf(world, unit);
+  const cellX = Math.floor(unit.x);
+  const cellY = Math.floor(unit.y);
+  const region = grid.region(cellX, cellY);
+  if (region < 0 || grid.regionSize(region) > POCKET_CELLS) return;
+  const goal = grid.nearestOpen(Math.floor(goalX), Math.floor(goalY));
+  const goalRegion = goal ? grid.region(goal[0], goal[1]) : -1;
+  if (goalRegion === region) return;
+  const exit = grid.pocketExit(cellX, cellY, POCKET_CELLS, goalRegion);
+  if (!exit) return;
+  unit.x = exit[0] + 0.5;
+  unit.y = exit[1] + 0.5;
 }
 
 function setPath(world: World, unit: Unit, result: PathResult): void {
@@ -128,6 +179,7 @@ function setPath(world: World, unit: Unit, result: PathResult): void {
   }
   unit.path = result.waypoints;
   unit.pathIndex = 0;
+  unit.stuckIndex = -1;
   unit.pathComplete = result.complete;
   void world;
 }

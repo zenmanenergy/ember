@@ -2,15 +2,16 @@
 
 import type { MapObjectKind } from '../map/types';
 
-export type ResourceType = 'food' | 'wood' | 'stone';
+export type ResourceType = 'food' | 'wood' | 'stone' | 'gold' | 'iron';
 
 /** Fixed order, used as the resource's index in network messages. Only add at the end. */
-export const RESOURCE_TYPES: readonly ResourceType[] = ['food', 'wood', 'stone'];
+export const RESOURCE_TYPES: readonly ResourceType[] = ['food', 'wood', 'stone', 'gold', 'iron'];
 
 export type Resources = Record<ResourceType, number>;
 export type Cost = Partial<Resources>;
 
-export const STARTING_RESOURCES: Resources = { food: 200, wood: 250, stone: 100 };
+/** EE costs iron for Clubmen and gold for priests from the start, so some of each comes with the start. */
+export const STARTING_RESOURCES: Resources = { food: 200, wood: 250, stone: 100, gold: 50, iron: 50 };
 
 /** How much a villager carries before walking back to a drop-off. */
 export const CARRY_CAPACITY = 10;
@@ -27,7 +28,24 @@ export const RESOURCE_NODES: Partial<Record<MapObjectKind, ResourceNodeType>> = 
   tree: { resource: 'wood', amount: 100, maxGatherers: 3 },
   berries: { resource: 'food', amount: 125, maxGatherers: 3 },
   stone: { resource: 'stone', amount: 250, maxGatherers: 4 },
+  // Enough for all ten eras: the advances alone cost 5,400 gold and 4,200 iron.
+  gold: { resource: 'gold', amount: 800, maxGatherers: 4 },
+  iron: { resource: 'iron', amount: 800, maxGatherers: 4 },
+  // Fished by boats from a Dock.
+  fish: { resource: 'food', amount: 225, maxGatherers: 2 },
 };
+
+/** All resources at 0. */
+export function emptyResources(): Resources {
+  return { food: 0, wood: 0, stone: 0, gold: 0, iron: 0 };
+}
+
+/** Total of a cost in all resources, for comparing values. */
+export function costTotal(cost: Cost): number {
+  let total = 0;
+  for (const type of RESOURCE_TYPES) total += cost[type] ?? 0;
+  return total;
+}
 
 export function canAfford(have: Resources, cost: Cost): boolean {
   return RESOURCE_TYPES.every((type) => have[type] >= (cost[type] ?? 0));

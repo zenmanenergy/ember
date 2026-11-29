@@ -3,9 +3,10 @@
 
 import type { MapSettings } from '../map/types';
 import type { PlayerCommand } from '../sim/commands';
+import type { PlayerTally } from '../sim/stats';
 
 /** Bump whenever a message changes. Clients with a different version are asked to refresh. */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 13;
 
 /** Positions are sent as integers in 1/64 tile steps to keep messages small. */
 export const POSITION_SCALE = 64;
@@ -27,6 +28,30 @@ export interface LobbyPlayer {
   offline?: boolean;
 }
 
+/** Longest chat message, in characters. */
+export const CHAT_MAX_LENGTH = 200;
+
+/** One player's end-of-match stats: the simulation's totals plus the timeline. */
+export interface PlayerMatchStats extends PlayerTally {
+  id: number;
+  /** Tick the player was knocked out (or resigned), or -1 if they lasted to the end. */
+  outTick: number;
+  /** Timeline samples, one every MatchStats.sampleTicks from tick 0, plus one at the end. */
+  villagers: number[];
+  army: number[];
+  /** Total resources gathered so far. */
+  gatheredTotal: number[];
+}
+
+/** Everything the stats screen shows. */
+export interface MatchStats {
+  /** How long the match ran. */
+  ticks: number;
+  /** Ticks between timeline samples. */
+  sampleTicks: number;
+  players: PlayerMatchStats[];
+}
+
 export interface MatchPlayer {
   id: number;
   name: string;
@@ -38,27 +63,34 @@ export interface MatchPlayer {
 
 /**
  * [id, owner player id, kind, x × 64, y × 64, facing 0-7, flags, carried amount, hp, ability cooldown in whole seconds]
- * flags: bit 0 moving, bit 1 working, bits 2-3 carried resource (0 none, else RESOURCE_TYPES index + 1),
- * bit 4 carcass (the carried amount is then the food left), bit 5 fighting, bit 6 war cry bonus.
+ * flags: bit 0 moving, bit 1 working, bits 9-11 carried resource (0 none, else RESOURCE_TYPES index + 1),
+ * bit 4 carcass (the carried amount is then the food left), bit 5 fighting, bit 6 war cry bonus,
+ * bit 7 shield wall, bit 8 plague, bit 12 a plane in the air, bit 13 a plane parked at its Airport.
+ * For a transport ship, the carried amount is how many units it holds; for a plane, its fuel left in percent, and its ability cooldown is the seconds until it is rearmed.
  * Owner 0 is nature (wild animals).
  */
 export type UnitSnapshot = [number, number, number, number, number, number, number, number, number, number];
 
 export const UNIT_FLAG_MOVING = 1;
 export const UNIT_FLAG_WORKING = 2;
-export const UNIT_CARRY_SHIFT = 2;
+export const UNIT_CARRY_SHIFT = 9;
+export const UNIT_CARRY_MASK = 7;
 export const UNIT_FLAG_CARCASS = 16;
 export const UNIT_FLAG_FIGHTING = 32;
 export const UNIT_FLAG_BUFFED = 64;
+export const UNIT_FLAG_SHIELDED = 128;
+export const UNIT_FLAG_PLAGUED = 256;
+export const UNIT_FLAG_FLYING = 4096;
+export const UNIT_FLAG_PARKED = 8192;
 
 /** Effect kinds by index in EffectSnapshot. Only add at the end. */
-export const EFFECT_KINDS = ['lightning', 'warcry', 'heal', 'era'] as const;
+export const EFFECT_KINDS = ['lightning', 'warcry', 'heal', 'era', 'convert', 'shield', 'plague', 'rally', 'splash', 'battle_cry'] as const;
 
 /** Something to show once: [EFFECT_KINDS index, x × 64, y × 64]. */
 export type EffectSnapshot = [number, number, number];
 
 /** Projectile kinds by index in ShotSnapshot. Only add at the end. */
-export const PROJECTILE_KINDS = ['rock', 'arrow', 'spear'] as const;
+export const PROJECTILE_KINDS = ['rock', 'arrow', 'spear', 'bullet', 'shell', 'bomb'] as const;
 export type ProjectileKind = (typeof PROJECTILE_KINDS)[number];
 
 /** A thrown projectile: [start x × 64, start y × 64, target id, flight time in ticks, PROJECTILE_KINDS index]. */
@@ -73,9 +105,15 @@ export interface BuildingSnapshot {
   y: number;
   /** Construction progress in thousandths (1000 = finished). */
   built: number;
-  /** Current health (whole points). Maximum is the type's hp, scaled by construction progress. */
+  /** Current health (whole points). */
   hp: number;
-  /** Your buildings only: queued unit kinds, progress of the first in thousandths, and the rally point. */
+  /** Full health when finished (research and wonders change it). Scaled by construction progress while building. */
+  maxHp: number;
+  /**
+   * Your buildings only: the queue (a unit kind; RESEARCH_QUEUE_BASE + tech index;
+   * or UPGRADE_QUEUE_BASE + the building kind it becomes), progress of the first
+   * in thousandths, and the rally point.
+   */
   queue?: number[];
   train?: number;
   rally?: [number, number];
@@ -83,8 +121,10 @@ export interface BuildingSnapshot {
   advance?: number;
 }
 
-/** [food, wood, stone, population, population cap] */
-export type PlayerStats = [number, number, number, number, number];
+/** [food, wood, stone, gold, iron, population, population cap] */
+export type PlayerStats = [number, number, number, number, number, number, number];
+export const STATS_POPULATION = 5;
+export const STATS_POPULATION_CAP = 6;
 
 /** [unit id, x0 × 64, y0 × 64, x1 × 64, y1 × 64, ...]: remaining waypoints of one of your units (none = idle). */
 export type PathSnapshot = number[];
@@ -103,6 +143,10 @@ export interface MatchResume {
   explored: number[];
   /** Players whose connection is down right now. */
   offline: number[];
+  /** [player id, tech indexes] for every player who has researched something. */
+  research: Array<[number, number[]]>;
+  /** Wonder victory timers: [player id, tick they win at]. */
+  wonders: Array<[number, number]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -121,6 +165,8 @@ export type ClientMessage =
   | { t: 'setAi'; playerId: number; difficulty: AiDifficulty }
   | { t: 'removeAi'; playerId: number }
   | { t: 'command'; command: PlayerCommand }
+  /** Chat to everyone in the match. */
+  | { t: 'chat'; text: string }
   | { t: 'ping'; id: number };
 
 // ---------------------------------------------------------------------------
@@ -160,6 +206,10 @@ export type ServerMessage =
       /** Lightning, war cries, heals and era celebrations you can see. */
       effects: EffectSnapshot[];
     }
+  /** A player finished research (everyone is told, as in EE: upgrades show on their units). Tech indexes into TECHS. */
+  | { t: 'research'; playerId: number; techs: number[] }
+  /** Wonder victory timers changed: [player id, tick they win at] for everyone holding a wonder. */
+  | { t: 'wonders'; timers: Array<[number, number]> }
   /** A player reached a new era (everyone is told). */
   | { t: 'era'; playerId: number; era: number }
   /** A player is out of the match (defeated or resigned). */
@@ -169,5 +219,9 @@ export type ServerMessage =
   /** The server is about to restart (an update). Every game on it ends. */
   | { t: 'shutdown' }
   /** The match is decided. The simulation stops. */
-  | { t: 'matchOver'; winners: number[] }
+  | { t: 'matchOver'; winners: number[]; stats: MatchStats }
+  /** Stats so far, for a player who is out while the match goes on. */
+  | { t: 'stats'; stats: MatchStats }
+  /** A chat message (from: player id). */
+  | { t: 'chat'; from: number; text: string }
   | { t: 'pong'; id: number };

@@ -16,15 +16,22 @@ import {
   EFFECT_KINDS,
   TICK_RATE,
   UNIT_FLAG_BUFFED,
+  UNIT_FLAG_PLAGUED,
+  UNIT_FLAG_FLYING,
+  UNIT_FLAG_PARKED,
+  UNIT_FLAG_SHIELDED,
   UNIT_FLAG_CARCASS,
   UNIT_FLAG_FIGHTING,
   UNIT_FLAG_MOVING,
   UNIT_FLAG_WORKING,
   ERAS,
   buildingHealth,
+  queueItemTime,
   buildingType,
   canSee,
   canSeeArea,
+  canSeeUnit,
+  fuelPercent,
   playerById,
   unitType,
 } from '@ember/shared';
@@ -61,6 +68,12 @@ export class UnitStates {
       if (unit.carcass) flags |= UNIT_FLAG_CARCASS;
       if (unit.attackTargetId !== 0 && !unit.order) flags |= UNIT_FLAG_FIGHTING;
       if (world.tick < unit.buffUntil) flags |= UNIT_FLAG_BUFFED;
+      if (world.tick < unit.armorUntil) flags |= UNIT_FLAG_SHIELDED;
+      if (world.tick < unit.plagueUntil) flags |= UNIT_FLAG_PLAGUED;
+      if (unit.air) {
+        if (unit.air.mode === 'parked') flags |= UNIT_FLAG_PARKED;
+        else flags |= UNIT_FLAG_FLYING | UNIT_FLAG_MOVING;
+      }
       const state: UnitSnapshot = [
         unit.id,
         unit.owner,
@@ -69,9 +82,12 @@ export class UnitStates {
         Math.round(unit.y * POSITION_SCALE),
         unit.dir,
         flags,
-        Math.floor(unit.carcass ? unit.food : unit.carry),
+        // A transport's carried amount is how many units are on board.
+        // A plane's is its fuel left, in percent.
+        unit.air ? fuelPercent(unit) : unit.cargo.length > 0 ? unit.cargo.length : Math.floor(unit.carcass ? unit.food : unit.carry),
         Math.ceil(unit.hp),
-        Math.ceil(unit.abilityCooldown / TICK_RATE),
+        // A plane's is the seconds left until it is rearmed.
+        Math.ceil((unit.air ? unit.air.rearm : unit.abilityCooldown) / TICK_RATE),
       ];
       const key = state.join(',');
       const entry = this.units.get(unit.id);
@@ -186,6 +202,8 @@ export class SnapshotTracker {
         Math.floor(player.resources.food),
         Math.floor(player.resources.wood),
         Math.floor(player.resources.stone),
+        Math.floor(player.resources.gold),
+        Math.floor(player.resources.iron),
         player.population,
         player.populationCap,
       ];
@@ -205,6 +223,7 @@ export class SnapshotTracker {
     for (const unit of world.units.values()) {
       const own = unit.owner === this.playerId;
       if (!own && visible?.[Math.floor(unit.y) * size + Math.floor(unit.x)] !== 1) continue;
+      if (!own && !canSeeUnit(world, this.playerId, unit)) continue;
       current.add(unit.id);
 
       const entry = states.units.get(unit.id);
@@ -273,12 +292,13 @@ export class SnapshotTracker {
       y: building.y,
       built: building.complete ? 1000 : Math.floor((building.progress / type.buildTime) * 1000),
       hp: Math.ceil(buildingHealth(building)),
+      maxHp: Math.ceil(building.maxHp),
     };
     if (own) {
       if (building.queue.length > 0) {
         state.queue = [...building.queue];
         const first = building.queue[0] as number;
-        state.train = Math.floor((building.trainProgress / trainTimeOf(first)) * 1000);
+        state.train = Math.floor((building.trainProgress / queueItemTime(first)) * 1000);
       }
       if (building.rally) state.rally = [round2(building.rally.x), round2(building.rally.y)];
       if (building.advance >= 0) state.advance = Math.floor((building.advance / advanceTimeFor(world, building.owner)) * 1000);
@@ -305,10 +325,6 @@ export class SnapshotTracker {
 function advanceTimeFor(world: World, owner: number): number {
   const player = playerById(world, owner);
   return ERAS.find((era) => era.number === (player?.era ?? 0) + 1)?.advanceTime ?? 1;
-}
-
-function trainTimeOf(kind: number): number {
-  return unitType(kind).trainTime;
 }
 
 function round2(value: number): number {

@@ -12,8 +12,13 @@ import {
   RESOURCE_TYPES,
   TICK_MS,
   EFFECT_KINDS,
+  UNIT_CARRY_MASK,
   UNIT_CARRY_SHIFT,
   UNIT_FLAG_BUFFED,
+  UNIT_FLAG_PLAGUED,
+  UNIT_FLAG_FLYING,
+  UNIT_FLAG_PARKED,
+  UNIT_FLAG_SHIELDED,
   UNIT_FLAG_CARCASS,
   UNIT_FLAG_FIGHTING,
   UNIT_FLAG_MOVING,
@@ -44,6 +49,10 @@ interface Sample {
   carcass: boolean;
   fighting: boolean;
   buffed: boolean;
+  shielded: boolean;
+  plagued: boolean;
+  flying: boolean;
+  parked: boolean;
   abilityCooldown: number;
 }
 
@@ -93,6 +102,14 @@ export interface UnitView {
   fighting: boolean;
   /** War cry bonus active. */
   buffed: boolean;
+  /** Shield wall (extra armor) active. */
+  shielded: boolean;
+  /** Sick with a prophet's plague. */
+  plagued: boolean;
+  /** A plane in the air. */
+  flying: boolean;
+  /** A plane parked at its Airport. */
+  parked: boolean;
   /** Seconds until the unit's ability is ready (0 = ready). */
   abilityCooldown: number;
 }
@@ -150,7 +167,7 @@ export class SnapshotStore {
     else this.clock += error * CLOCK_CORRECTION;
 
     for (const [id, owner, kind, sx, sy, dir, flags, carry, hp, cooldown] of snapshot.units) {
-      const carryIndex = (flags >> UNIT_CARRY_SHIFT) & 3;
+      const carryIndex = (flags >> UNIT_CARRY_SHIFT) & UNIT_CARRY_MASK;
       const sample: Sample = {
         tick,
         x: sx / POSITION_SCALE,
@@ -164,6 +181,10 @@ export class SnapshotStore {
         carcass: (flags & UNIT_FLAG_CARCASS) !== 0,
         fighting: (flags & UNIT_FLAG_FIGHTING) !== 0,
         buffed: (flags & UNIT_FLAG_BUFFED) !== 0,
+        shielded: (flags & UNIT_FLAG_SHIELDED) !== 0,
+        plagued: (flags & UNIT_FLAG_PLAGUED) !== 0,
+        flying: (flags & UNIT_FLAG_FLYING) !== 0,
+        parked: (flags & UNIT_FLAG_PARKED) !== 0,
         abilityCooldown: cooldown,
       };
       let unit = this.units.get(id);
@@ -172,6 +193,9 @@ export class SnapshotStore {
         unit = { id, owner, kind, samples: [], removedAt: null, path: unit?.path ?? [] };
         this.units.set(id, unit);
       }
+      // Converted by a priest, or upgraded by a new era.
+      unit.owner = owner;
+      unit.kind = kind;
       const last = unit.samples[unit.samples.length - 1];
       if (last && tick - last.tick > 1) {
         // The server only sends units that changed, so a gap means it stood
@@ -316,10 +340,16 @@ export class SnapshotStore {
           carcass: false,
           fighting: false,
           buffed: false,
+          shielded: false,
+          plagued: false,
+          flying: false,
+          parked: false,
           abilityCooldown: 0,
         };
         this.views.set(id, view);
       }
+      view.owner = unit.owner;
+      view.kind = unit.kind;
       view.x = x;
       view.y = y;
       view.dir = dir;
@@ -331,6 +361,10 @@ export class SnapshotStore {
       view.carcass = latest.carcass;
       view.fighting = latest.fighting;
       view.buffed = latest.buffed;
+      view.shielded = latest.shielded;
+      view.plagued = latest.plagued;
+      view.flying = latest.flying;
+      view.parked = latest.parked;
       view.abilityCooldown = latest.abilityCooldown;
 
       // Trim waypoints the unit has already reached (only used for the F2 path view).

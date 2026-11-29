@@ -3,7 +3,8 @@
 An AI player reads the match state and issues the same commands a human player sends, so it can never break the rules. It only reacts to enemy units and buildings its own side can currently see, and remembers enemy buildings it has seen until it sees they're gone. The one thing it knows without seeing is where each tribe started (a person can work that out from the symmetric map).
 
 - ai-player.ts - the AI. Every few ticks it looks at the world, then defends, runs the economy, builds, trains, advances eras, attacks in waves and uses abilities. Its comment at the top lists the steps
-- settings.ts - what makes Easy, Normal and Hard different. Every number the AI plays by is here
+- settings.ts - what makes Easy, Normal and Hard different (including the last era each will reach and how much siege it builds). Every number the AI plays by is here
+- counters.ts - counter-picking: scores each unit the AI can train against the enemy army it has seen, with the game's own damage rules, and turns the scores into training weights
 - placement.ts - finds room for a new building near a point, with a one-tile gap to other buildings so nothing gets boxed in
 - headless.ts - runs whole matches with AI players and no network or graphics (used by tools/headless and the tests), records every command, and replays a recorded match
 

@@ -2,9 +2,24 @@
 // settings, draws it, and handles camera, HUD and server messages.
 
 import { Application, Container } from 'pixi.js';
-import { NATURE, Terrain, UNIT_TYPES, buildingType, eraInfo, generateMap, hashMap, unitType } from '@ember/shared';
+import {
+  LINE_ROOT,
+  NATURE,
+  PlayerResearch,
+  RESEARCH_QUEUE_BASE,
+  TECHS,
+  TICK_RATE,
+  Terrain,
+  UNIT_TYPES,
+  buildingType,
+  eraInfo,
+  generateMap,
+  hashMap,
+  isLand,
+  unitType,
+} from '@ember/shared';
 import type { AbilityType } from '@ember/shared';
-import type { GameMap, MatchPlayer, MatchResume, PlayerCommand, ServerMessage } from '@ember/shared';
+import type { GameMap, MatchPlayer, MatchResume, MatchStats, PlayerCommand, ServerMessage } from '@ember/shared';
 import type { ServerConnection } from './net/server-connection';
 import { Camera } from './render/camera';
 import { TerrainLayer } from './render/terrain-layer';
@@ -21,8 +36,10 @@ import { ProjectileLayer } from './render/projectile-layer';
 import { EffectLayer } from './render/effect-layer';
 import { TargetInput } from './input/target-input';
 import { MatchResult } from './hud/match-result';
+import { Chat } from './hud/chat';
 import { CameraInput } from './input/camera-input';
-import { SelectionInput } from './input/selection-input';
+import { GameKeys } from './input/game-keys';
+import { ORDER_NEAR_MISS, SelectionInput } from './input/selection-input';
 import { SnapshotStore } from './net/snapshot-store';
 import type { UnitView } from './net/snapshot-store';
 import { TopBar } from './hud/top-bar';
@@ -70,9 +87,17 @@ export class Game {
   private target!: TargetInput;
   /** Each player's era (everyone starts in the first). */
   private readonly eras = new Map<number, number>();
+  /** Each player's finished research (public, as in EE). */
+  private readonly research = new Map<number, PlayerResearch>();
+  /** Wonder victory timers: [player id, tick they win at]. */
+  private wonderTimers: Array<[number, number]> = [];
   private result: MatchResult | null = null;
+  private chat!: Chat;
+  /** Latest end-of-match stats (so far, or final once winners is set). */
+  private matchStats: { stats: MatchStats; winners: number[] | null } | null = null;
   private iAmOut = false;
   private input!: CameraInput;
+  private keys!: GameKeys;
   private selection!: SelectionInput;
   private selectionPanel!: SelectionPanel;
   private readonly snapshots = new SnapshotStore();
@@ -157,10 +182,10 @@ export class Game {
     );
     this.app.stage.addChild(this.world);
 
-    this.input = new CameraInput(this.app.canvas, this.camera, () => this.goHome());
+    this.input = new CameraInput(this.app.canvas, this.camera);
     // Placement goes before selection so it can swallow clicks while placing.
     this.placement = new PlacementInput(this.app.canvas, this.camera, {
-      check: (kind, x, y) => this.known.canPlace(kind, x, y, this.fog.explored),
+      check: (kind, x, y) => this.known.canPlace(kind, x, y, this.fog.explored, this.snapshots.buildings, this.info.myId),
       place: (kind, x, y) => {
         const unitIds = this.selectedOfKind('villager');
         if (unitIds.length > 0) this.send({ type: 'place', unitIds, kind, x, y });
@@ -207,8 +232,16 @@ export class Game {
         cancel: (buildingId, index) => this.send({ type: 'cancel', buildingId, index }),
         advance: (buildingId) => this.send({ type: 'advance', buildingId }),
         cancelAdvance: (buildingId) => this.send({ type: 'cancelAdvance', buildingId }),
+        research: (buildingId, tech) => this.send({ type: 'research', buildingId, tech }),
+        upgrade: (buildingId) => this.send({ type: 'upgradeBuilding', buildingId }),
         ability: (id) => this.useAbility(id),
         select: (unitIds) => this.selection.replace(unitIds),
+        unload: () => {
+          for (const id of this.selection.ownSelected()) {
+            const unit = this.units.get(id);
+            if (unit && unitType(unit.kind).transport && unit.carry > 0) this.send({ type: 'unload', unitIds: [id], x: unit.x, y: unit.y });
+          }
+        },
       },
       () => !this.placement.active && !this.target.active,
       this.art,
@@ -226,7 +259,9 @@ export class Game {
       look: (x, y) => this.camera.centerOn(worldToScene(x, y)),
       order: (x, y) => this.minimapOrder(x, y),
     });
+    this.chat = new Chat(this.info.players, this.info.myId, (text) => this.net.send({ t: 'chat', text }));
     this.uiRoot.append(
+      this.chat.root,
       this.topBar.root,
       this.topBar.notice,
       this.minimap.root,
@@ -234,6 +269,18 @@ export class Game {
       this.debug.root,
       this.debug.help,
     );
+    this.keys = new GameKeys({
+      myId: this.info.myId,
+      units: () => this.units,
+      buildings: () => this.snapshots.buildings,
+      selectedUnits: () => [...this.selection.selected],
+      selectUnits: (unitIds, additive) => this.selection.selectUnits(unitIds, additive),
+      selectBuilding: (buildingId) => this.selection.selectBuilding(buildingId),
+      lookAt: (x, y) => this.camera.centerOn(worldToScene(x, y)),
+      lastAlert: () => this.minimap.lastAlert,
+      goHome: () => this.goHome(),
+      ready: () => !this.placement.active && !this.target.active,
+    });
     if (!this.mapHashOk) this.topBar.setWarning('Map mismatch - please report this');
 
     window.addEventListener(
@@ -276,6 +323,8 @@ export class Game {
       if (playerId === this.info.myId) this.iAmOut = true;
     }
     for (const playerId of resume.offline) this.topBar.markOffline(playerId, true);
+    for (const [playerId, techs] of resume.research) this.researchOf(playerId).set(techs);
+    this.wonderTimers = resume.wonders.map(([id, tick]) => [id, tick]);
     const explored = this.fog.explored;
     let index = 0;
     let value = 0;
@@ -308,19 +357,47 @@ export class Game {
         }
         break;
       }
-      case 'defeated':
+      case 'research': {
+        const research = this.researchOf(message.playerId);
+        const before = new Set(research.list());
+        research.set(message.techs);
+        if (message.playerId === this.info.myId) {
+          for (const index of message.techs) {
+            if (!before.has(index)) this.topBar.announce(`Research done: ${TECHS[index]?.name ?? 'research'}`);
+          }
+        }
+        break;
+      }
+      case 'wonders':
+        this.wonderTimers = message.timers.map(([id, tick]) => [id, tick]);
+        break;
+      case 'defeated': {
         this.topBar.markDefeated(message.playerId);
+        const out = this.info.players.find((p) => p.id === message.playerId);
+        this.chat.note(`${out?.name ?? 'A player'} is out of the game`);
         if (message.playerId === this.info.myId) {
           this.iAmOut = true;
           this.showResult(false);
         }
         break;
+      }
       case 'matchOver': {
         this.topBar.matchOver();
+        this.matchStats = { stats: message.stats, winners: message.winners };
         const won = message.winners.includes(this.info.myId);
         if (won || !this.iAmOut) this.showResult(won);
+        else this.result?.setStats(message.stats, message.winners);
+        this.topBar.showResultsButton(() => this.reopenResult());
         break;
       }
+      case 'chat':
+        this.chat.add(message.from, message.text);
+        break;
+      case 'stats':
+        this.matchStats = { stats: message.stats, winners: null };
+        this.result?.setStats(message.stats, null);
+        this.topBar.showResultsButton(() => this.reopenResult());
+        break;
       case 'playerOnline': {
         if (message.playerId === this.info.myId) break;
         this.topBar.markOffline(message.playerId, !message.online);
@@ -345,6 +422,8 @@ export class Game {
   destroy(): void {
     this.abort.abort();
     this.input.destroy();
+    this.keys.destroy();
+    this.chat.destroy();
     this.selection.destroy();
     this.placement.destroy();
     this.selectionPanel.destroy();
@@ -366,6 +445,7 @@ export class Game {
 
   private frame(deltaMs: number): void {
     const dt = Math.min(deltaMs, 100) / 1000;
+    this.input.movedByHand = false;
     this.input.update(dt);
 
     this.camera.setViewSize(this.app.screen.width, this.app.screen.height);
@@ -376,6 +456,7 @@ export class Game {
 
     this.snapshots.advance(deltaMs);
     this.units = this.snapshots.sample();
+    this.keys.update(this.input.movedByHand);
     for (const id of this.known.refresh(this.snapshots)) {
       this.objects.removeNode(id);
       this.minimap.removeNode(id);
@@ -423,6 +504,7 @@ export class Game {
       deltaMs,
     );
     this.topBar.setStats(this.snapshots.stats);
+    this.topBar.setWonders(this.wonderTimers, this.snapshots.latestTick, TICK_RATE, this.playerNames);
     const selectedBuilding = this.selection.selectedBuilding;
     this.selectionPanel.update({
       version: this.selection.version,
@@ -432,6 +514,9 @@ export class Game {
       stats: this.snapshots.stats,
       era: this.eraOf(this.info.myId),
       hasHero: (kind) => this.hasHero(kind),
+      research: this.researchOf(this.info.myId),
+      researchOf: (playerId) => this.researchOf(playerId),
+      eraOf: (playerId) => this.eraOf(playerId),
     });
     this.updateHover();
 
@@ -483,23 +568,55 @@ export class Game {
 
   /** Victory or defeat screen. Shown once; a later win replaces an earlier one only if it changes. */
   private showResult(won: boolean): void {
-    if (this.result?.won === won) return;
+    if (this.result?.won === won) {
+      if (this.matchStats) this.result.setStats(this.matchStats.stats, this.matchStats.winners);
+      if (!this.result.root.isConnected) this.uiRoot.append(this.result.root);
+      return;
+    }
     this.result?.root.remove();
-    this.result = new MatchResult(won, this.onLeave);
+    this.result = new MatchResult(won, this.info.players, this.info.myId, this.onLeave);
+    if (this.matchStats) this.result.setStats(this.matchStats.stats, this.matchStats.winners);
     this.uiRoot.append(this.result.root);
+  }
+
+  /** The top bar's Results button: the stats screen again after Keep watching. */
+  private reopenResult(): void {
+    if (this.result) {
+      if (!this.result.root.isConnected) this.uiRoot.append(this.result.root);
+      return;
+    }
+    const won = this.matchStats?.winners?.includes(this.info.myId) ?? false;
+    this.showResult(won);
   }
 
   private eraOf(playerId: number): number {
     return this.eras.get(playerId) ?? 1;
   }
 
-  /** You already have this hero, alive or in training. */
+  /** You already have this hero (or one of its line), alive or in training. */
   private hasHero(kind: number): boolean {
-    for (const unit of this.units.values()) if (unit.owner === this.info.myId && unit.kind === kind) return true;
+    const root = LINE_ROOT[kind];
+    for (const unit of this.units.values()) if (unit.owner === this.info.myId && LINE_ROOT[unit.kind] === root) return true;
     for (const building of this.snapshots.buildings.values()) {
-      if (building.owner === this.info.myId && building.queue?.includes(kind)) return true;
+      if (building.owner !== this.info.myId) continue;
+      if (building.queue?.some((entry) => entry < RESEARCH_QUEUE_BASE && LINE_ROOT[entry] === root)) return true;
     }
     return false;
+  }
+
+  private researchOf(playerId: number): PlayerResearch {
+    let research = this.research.get(playerId);
+    if (!research) {
+      research = new PlayerResearch();
+      this.research.set(playerId, research);
+    }
+    return research;
+  }
+
+  private names: Map<number, string> | null = null;
+  private get playerNames(): Map<number, string> {
+    this.names ??= new Map(this.info.players.map((p) => [p.id, p.name]));
+    return this.names;
   }
 
   /** Lightning asks for a spot first; War Cry happens at once. */
@@ -509,7 +626,8 @@ export class Game {
       return unit !== undefined && UNIT_TYPES[unit.kind]?.ability?.id === id;
     });
     if (unitIds.length === 0) return;
-    const ability = UNIT_TYPES[this.units.get(unitIds[0] as number)?.kind ?? -1]?.ability;
+    const first = this.units.get(unitIds[0] as number);
+    const ability = first ? this.researchOf(this.info.myId).unit(first.kind).ability : undefined;
     if (!ability) return;
     if (ability.range > 0) {
       this.placement.cancel();
@@ -594,7 +712,8 @@ export class Game {
   }
 
   /**
-   * Right click. With a building selected: set its rally point. With units:
+   * Right click. With a building selected: set its rally point (an Airport
+   * sends its parked planes instead). With units:
    *   an enemy unit or building -> attack it
    *   a wild animal             -> villagers hunt it, soldiers kill it
    *   a carcass                 -> villagers gather its food
@@ -613,6 +732,10 @@ export class Game {
     if (buildingId !== null) {
       const building = this.snapshots.buildings.get(buildingId);
       if (building?.owner === this.info.myId && building.built >= 1000) {
+        if (buildingType(building.kind).airport) {
+          this.airportSortie(buildingId, point, target);
+          return;
+        }
         this.send({ type: 'rally', buildingIds: [buildingId], x: target.x, y: target.y, targetId: nodeId });
         this.orders.showMoveMarker(target.x, target.y);
       }
@@ -622,8 +745,34 @@ export class Game {
     const unitIds = this.selection.ownSelected();
     if (unitIds.length === 0) return;
 
-    const unitId = this.selection.unitAt(point, false);
+    const unitId = this.selection.unitAt(point, false, ORDER_NEAR_MISS);
     const victim = unitId === null ? undefined : this.units.get(unitId);
+    // Your own transport: land units go aboard.
+    if (victim && victim.owner === this.info.myId && unitType(victim.kind).transport) {
+      const boarding = unitIds.filter((id) => {
+        const unit = this.units.get(id);
+        return unit !== undefined && !unitType(unit.kind).naval;
+      });
+      if (boarding.length > 0) {
+        this.send({ type: 'board', unitIds: boarding, transportId: victim.id });
+        this.orders.showMoveMarker(victim.x, victim.y);
+        return;
+      }
+    }
+    // Loaded transports sent onto land: they sail to the shore and put everyone off there.
+    if (isLand(this.map, Math.floor(target.x), Math.floor(target.y))) {
+      const unloading = unitIds.filter((id) => {
+        const unit = this.units.get(id);
+        return unit !== undefined && unitType(unit.kind).transport !== undefined && unit.carry > 0;
+      });
+      if (unloading.length > 0) {
+        this.send({ type: 'unload', unitIds: unloading, x: target.x, y: target.y });
+        this.orders.showMoveMarker(target.x, target.y);
+        const rest = unitIds.filter((id) => !unloading.includes(id));
+        if (rest.length > 0) this.send({ type: 'move', unitIds: rest, x: target.x, y: target.y });
+        return;
+      }
+    }
     if (victim && victim.owner !== this.info.myId) {
       if (victim.carcass) {
         this.send({ type: 'gather', unitIds, targetId: victim.id });
@@ -644,7 +793,7 @@ export class Game {
     }
     if (building && building.owner === this.info.myId) {
       const type = buildingType(building.kind);
-      if (building.built < 1000 || type.dropOff || type.produces) {
+      if (building.built < 1000 || type.dropOff || type.dock || type.produces) {
         this.send({ type: 'gather', unitIds, targetId: building.id });
         return;
       }
@@ -659,14 +808,39 @@ export class Game {
     this.orders.showMoveMarker(target.x, target.y);
   }
 
-  /** Right-click on the minimap: rally the selected building, or move the selected units. */
+  /**
+   * Right click with an Airport selected: its parked planes fly a sortie at
+   * the enemy unit or building under the cursor, or at the spot.
+   */
+  private airportSortie(buildingId: number, point: { x: number; y: number }, target: { x: number; y: number }): void {
+    const unitId = this.selection.unitAt(point, false, ORDER_NEAR_MISS);
+    const victim = unitId === null ? undefined : this.units.get(unitId);
+    if (victim && victim.owner !== this.info.myId && victim.owner !== NATURE && !victim.carcass) {
+      this.send({ type: 'sortie', buildingIds: [buildingId], x: victim.x, y: victim.y, targetId: victim.id });
+      this.orders.showAttackMarker(victim.x, victim.y);
+      return;
+    }
+    const building = this.buildingAtScreen(point);
+    if (building && building.owner !== this.info.myId && building.owner !== NATURE) {
+      const center = this.buildingCenter(building.id) ?? target;
+      this.send({ type: 'sortie', buildingIds: [buildingId], x: center.x, y: center.y, targetId: building.id });
+      this.orders.showAttackMarker(center.x, center.y);
+      return;
+    }
+    this.send({ type: 'sortie', buildingIds: [buildingId], x: target.x, y: target.y, targetId: 0 });
+    this.orders.showAttackMarker(target.x, target.y);
+  }
+
+  /** Right-click on the minimap: rally the selected building (an Airport sends its planes), or move the selected units. */
   private minimapOrder(x: number, y: number): void {
     const buildingId = this.selection.selectedBuilding;
     if (buildingId !== null) {
       const building = this.snapshots.buildings.get(buildingId);
       if (building?.owner === this.info.myId && building.built >= 1000) {
-        this.send({ type: 'rally', buildingIds: [buildingId], x, y, targetId: 0 });
-        this.orders.showMoveMarker(x, y);
+        const airport = buildingType(building.kind).airport === true;
+        this.send({ type: airport ? 'sortie' : 'rally', buildingIds: [buildingId], x, y, targetId: 0 });
+        if (airport) this.orders.showAttackMarker(x, y);
+        else this.orders.showMoveMarker(x, y);
       }
       return;
     }

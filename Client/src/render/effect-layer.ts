@@ -1,6 +1,7 @@
 // Effects drawn over the map:
-//   from the server  lightning strikes, war cry rings, healing sparkles and
-//                    the golden burst when a player reaches a new era
+//   from the server  lightning strikes, war cry, shield wall and rally rings,
+//                    healing sparkles, conversion halos, plague clouds, siege
+//                    impacts and the golden burst when a player reaches a new era
 //   bursts           dust when units set off and buildings fall, sparks on
 //                    melee blows, impacts where projectiles land
 //   attached loops   smoke and fire on damaged buildings, dust over building work
@@ -14,7 +15,25 @@ import type { Art } from '../assets/art';
 import type { Anchor } from '../assets/art-manifest';
 
 /** Lifetimes in milliseconds. */
-const LIFE: Record<Effect['kind'], number> = { lightning: 600, warcry: 900, heal: 800, era: 2200 };
+const LIFE: Record<Effect['kind'], number> = {
+  lightning: 600,
+  warcry: 900,
+  heal: 800,
+  era: 2200,
+  convert: 1100,
+  shield: 900,
+  plague: 1400,
+  rally: 1000,
+  splash: 500,
+  battle_cry: 1000,
+};
+/** Battle Cry circle (matches the Strategist's ability). */
+const BATTLE_CRY_RADIUS = 7;
+/** Tile radius of the shield wall, plague and rally circles (matches the game data). */
+const SHIELD_RADIUS = 6;
+const PLAGUE_RADIUS = 2.5;
+const RALLY_RADIUS = 7;
+const SPLASH_RADIUS = 1.3;
 /** Tile radius of the lightning and war cry circles (matches the game data). */
 const LIGHTNING_RADIUS = 1.5;
 const WARCRY_RADIUS = 6;
@@ -231,6 +250,51 @@ function draw(item: Playing, t: number, hasArt: boolean): void {
       const r = WARCRY_RADIUS * t;
       g.ellipse(0, 0, r * TILE_W * 1.4, r * TILE_H * 1.4).stroke({ width: 4, color: 0xffa030, alpha: 1 - t });
       g.ellipse(0, 0, r * TILE_W * 1.1, r * TILE_H * 1.1).stroke({ width: 2, color: 0xffe080, alpha: (1 - t) * 0.7 });
+      break;
+    }
+    case 'battle_cry': {
+      // Shrinks inward, dark red: enemies in it hit weaker.
+      const r = BATTLE_CRY_RADIUS * (1 - t * 0.6);
+      g.ellipse(0, 0, r * TILE_W * 1.4, r * TILE_H * 1.4).stroke({ width: 4, color: 0xc03030, alpha: 1 - t });
+      g.ellipse(0, 0, r * TILE_W * 1.4, r * TILE_H * 1.4).fill({ color: 0x601010, alpha: (1 - t) * 0.18 });
+      break;
+    }
+    case 'shield': {
+      const r = SHIELD_RADIUS * t;
+      g.ellipse(0, 0, r * TILE_W * 1.4, r * TILE_H * 1.4).stroke({ width: 4, color: 0x5aa8ff, alpha: 1 - t });
+      g.ellipse(0, 0, r * TILE_W * 1.1, r * TILE_H * 1.1).stroke({ width: 2, color: 0xd8ecff, alpha: (1 - t) * 0.7 });
+      break;
+    }
+    case 'rally': {
+      const r = RALLY_RADIUS * t;
+      g.ellipse(0, 0, r * TILE_W * 1.4, r * TILE_H * 1.4).stroke({ width: 4, color: 0x6aff7a, alpha: 1 - t });
+      g.ellipse(0, 0, r * TILE_W, r * TILE_H).fill({ color: 0x6aff7a, alpha: (1 - t) * 0.15 });
+      break;
+    }
+    case 'plague': {
+      const alpha = (1 - t) * 0.5;
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2 + t * 1.5;
+        const x = Math.cos(a) * PLAGUE_RADIUS * TILE_W * 0.8;
+        const y = Math.sin(a) * PLAGUE_RADIUS * TILE_H * 0.8 - t * 12;
+        g.ellipse(x, y, 14 + t * 10, 8 + t * 5).fill({ color: 0x7ab83a, alpha });
+      }
+      break;
+    }
+    case 'convert': {
+      const alpha = 1 - t;
+      g.ellipse(0, -36 - t * 10, 12, 4).stroke({ width: 3, color: 0xfff2b0, alpha });
+      g.moveTo(0, -30).lineTo(0, -8).stroke({ width: 10 * (1 - t), color: 0xffffe0, alpha: alpha * 0.5 });
+      break;
+    }
+    case 'splash': {
+      const alpha = 1 - t;
+      const r = SPLASH_RADIUS * (0.4 + t * 0.6);
+      g.ellipse(0, 0, r * TILE_W * 1.4, r * TILE_H * 1.4).fill({ color: 0x8a7050, alpha: alpha * 0.45 });
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        g.circle(Math.cos(a) * r * TILE_W, Math.sin(a) * r * TILE_H - t * 14, 3).fill({ color: 0x9a9a9e, alpha });
+      }
       break;
     }
     case 'heal': {

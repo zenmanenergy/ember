@@ -91,6 +91,10 @@ export class RoomManager {
         connection.room?.command(connection, message.command);
         return;
 
+      case 'chat':
+        connection.room?.chat(connection, message.text);
+        return;
+
       case 'ping':
         connection.send({ t: 'pong', id: message.id });
         return;

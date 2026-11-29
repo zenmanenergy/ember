@@ -5,6 +5,7 @@
 import { TICK_MS, applyCommand, clearEvents, createWorld, playerById, stepWorld } from '@ember/shared';
 import type { GameMap, MatchPlayer, MatchResume, PlayerCommand, ServerMessage, World } from '@ember/shared';
 import { SnapshotTracker, UnitStates } from './snapshots';
+import { MatchStatsRecorder } from './match-stats';
 import { AiPlayer } from './ai/ai-player';
 import { fillPopulations } from './stress';
 import { log } from './log';
@@ -35,6 +36,8 @@ export class Match {
   private readonly commandCounts = new Map<number, number>();
   /** Computer players. They have no connection and get no snapshots: they read the world directly (only what they can see). */
   private readonly ais: AiPlayer[] = [];
+  /** Timeline for the stats screen. */
+  private readonly statsRecorder: MatchStatsRecorder;
 
   constructor(
     readonly map: GameMap,
@@ -54,6 +57,7 @@ export class Match {
       this.trackers.set(player.id, new SnapshotTracker(player.id, this.world));
       this.connected.add(player.id);
     }
+    this.statsRecorder = new MatchStatsRecorder(this.world);
     this.warmUp();
   }
 
@@ -140,7 +144,13 @@ export class Match {
       defeated: this.world.players.filter((p) => p.defeated).map((p) => p.id),
       explored,
       offline,
+      research: this.world.players.filter((p) => p.research.list().length > 0).map((p) => [p.id, p.research.list()]),
+      wonders: this.wonderTimers(),
     };
+  }
+
+  private wonderTimers(): Array<[number, number]> {
+    return [...this.world.wonderVictory].sort((a, b) => a[0] - b[0]);
   }
 
   /** p99 tick time over the last minute, and the unit count. */
@@ -178,6 +188,7 @@ export class Match {
     for (const { playerId, command } of commands) applyCommand(this.world, playerId, command);
 
     stepWorld(this.world);
+    this.statsRecorder.update(this.world);
     this.sendSnapshots();
 
     // AI players decide after the tick; their commands apply at the start of the next one.
@@ -185,6 +196,11 @@ export class Match {
       for (const command of ai.think(this.world)) this.commands.push({ playerId: ai.playerId, command });
     }
 
+    for (const playerId of new Set(this.world.events.research)) {
+      const player = playerById(this.world, playerId);
+      if (player) this.broadcast({ t: 'research', playerId, techs: player.research.list() });
+    }
+    if (this.world.events.wonders) this.broadcast({ t: 'wonders', timers: this.wonderTimers() });
     for (const playerId of this.world.events.eras) {
       const era = playerById(this.world, playerId)?.era ?? 1;
       log(`player ${playerId} reached era ${era} at tick ${this.world.tick}`);
@@ -193,10 +209,14 @@ export class Match {
     for (const playerId of this.world.events.defeated) {
       log(`player ${playerId} is out at tick ${this.world.tick}`);
       this.broadcast({ t: 'defeated', playerId });
+      // A person who is out sees the stats so far while the others play on.
+      if (!this.world.winners && this.connected.has(playerId) && !this.offline.has(playerId)) {
+        this.sendTo(playerId, { t: 'stats', stats: this.statsRecorder.build(this.world) });
+      }
     }
     if (this.world.winners) {
       log(`match over at tick ${this.world.tick}, winners: ${this.world.winners.join(', ') || 'none'}`);
-      this.broadcast({ t: 'matchOver', winners: this.world.winners });
+      this.broadcast({ t: 'matchOver', winners: this.world.winners, stats: this.statsRecorder.build(this.world) });
       this.stop();
       return;
     }

@@ -15,7 +15,9 @@ import {
   unitKind,
   unitType,
   wallLine,
+  isLand,
 } from '../src/index';
+import { clearArena } from './arena';
 import type { Building, SimPlayer, Unit, World } from '../src/index';
 
 const seconds = (s: number) => Math.round(s * TICK_RATE);
@@ -41,7 +43,7 @@ function hearthOf(world: World, owner = 1): Building {
 }
 
 function rich(world: World, id = 1): void {
-  player(world, id).resources = { food: 5000, wood: 5000, stone: 5000 };
+  player(world, id).resources = { food: 5000, wood: 5000, stone: 5000, gold: 5000, iron: 5000 };
 }
 
 function stoneEra(world: World, id = 1): void {
@@ -50,19 +52,7 @@ function stoneEra(world: World, id = 1): void {
 
 /** Center of an open 9 × 9 area near the middle of the map. */
 function arena(world: World): [number, number] {
-  const grid = world.grid;
-  const c = Math.floor(world.map.size / 2);
-  for (let r = 0; r < 40; r++) {
-    for (let dy = -r; dy <= r; dy++) {
-      for (let dx = -r; dx <= r; dx++) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-        let open = true;
-        for (let oy = -5; oy <= 5 && open; oy++) for (let ox = -5; ox <= 5 && open; ox++) open = !grid.isBlocked(c + dx + ox, c + dy + oy);
-        if (open) return [c + dx + 0.5, c + dy + 0.5];
-      }
-    }
-  }
-  throw new Error('no arena');
+  return clearArena(world, 5);
 }
 
 function spawn(world: World, owner: number, id: string, x: number, y: number): Unit {
@@ -71,8 +61,8 @@ function spawn(world: World, owner: number, id: string, x: number, y: number): U
 
 /** Both players see the arena. */
 function watch(world: World, x: number, y: number): void {
-  spawn(world, 1, 'runner', x - 4.5, y - 4.5);
-  spawn(world, 2, 'runner', x + 4.5, y + 4.5);
+  spawn(world, 1, 'war_dog', x - 4.5, y - 4.5);
+  spawn(world, 2, 'war_dog', x + 4.5, y + 4.5);
   run(world, 1);
 }
 
@@ -129,18 +119,18 @@ describe('eras', () => {
     player(world).explored.fill(1);
     const villager = [...world.units.values()].find((u) => u.owner === 1 && u.kind === unitKind('villager'))!;
     const [x, y] = arena(world);
-    const shrine = buildingKind('shrine');
-    applyCommand(world, 1, { type: 'place', unitIds: [villager.id], kind: shrine, x: Math.floor(x), y: Math.floor(y) });
-    expect([...world.buildings.values()].some((b) => b.kind === shrine)).toBe(false);
+    const range = buildingKind('hunter_lodge');
+    applyCommand(world, 1, { type: 'place', unitIds: [villager.id], kind: range, x: Math.floor(x), y: Math.floor(y) });
+    expect([...world.buildings.values()].some((b) => b.kind === range)).toBe(false);
     stoneEra(world);
-    applyCommand(world, 1, { type: 'place', unitIds: [villager.id], kind: shrine, x: Math.floor(x), y: Math.floor(y) });
-    expect([...world.buildings.values()].some((b) => b.kind === shrine)).toBe(true);
+    applyCommand(world, 1, { type: 'place', unitIds: [villager.id], kind: range, x: Math.floor(x), y: Math.floor(y) });
+    expect([...world.buildings.values()].some((b) => b.kind === range)).toBe(true);
   });
 
-  it('a player can only have one Chieftain', () => {
+  it('a player can only have one Warrior (heroes come in the Copper era)', () => {
     const world = world2();
     rich(world);
-    stoneEra(world);
+    player(world).era = 3;
     const hearth = hearthOf(world);
     const chief = unitKind('chieftain');
     applyCommand(world, 1, { type: 'train', buildingId: hearth.id, kind: chief });
@@ -164,13 +154,14 @@ describe('Stone era combat', () => {
     run(world, 1);
     applyCommand(world, 1, { type: 'attack', unitIds: [spear.id], targetId: villager.id });
     run(world, 2);
-    const plain = unitType(villager.kind).hp - villager.hp; // 7 - 0 armor
+    const plain = unitType(villager.kind).hp - villager.hp; // 11.25 pierce, villagers have no armor
     applyCommand(world, 1, { type: 'attack', unitIds: [spear.id], targetId: chief.id });
     const before = chief.hp;
-    run(world, seconds(1.6));
+    run(world, seconds(2.1));
     const vsHero = before - chief.hp;
-    expect(plain).toBe(7);
-    expect(vsHero).toBeCloseTo(7 * 2.5 - 3, 5);
+    expect(plain).toBe(11.25);
+    // × 2.5 against heroes, then the Warrior's 2 pierce armor.
+    expect(vsHero).toBeCloseTo(11.25 * 2.5 - 2, 5);
   });
 
   it('war cry makes nearby units hit harder for a while', () => {
@@ -190,58 +181,43 @@ describe('Stone era combat', () => {
     fighter.attackCooldown = 0;
     const before = target.hp;
     run(world, 1);
-    expect(before - target.hp).toBeCloseTo(7 * 1.4, 5);
+    expect(before - target.hp).toBeCloseTo(6 * 1.4, 5); // Club fighter: 6 shock, + 40%.
     // Used: on cooldown now.
     expect(chief.abilityCooldown).toBeGreaterThan(seconds(50));
   });
 
-  it('lightning: the shaman walks into range and strikes enemies there, never friends', () => {
+  it('battle cry: enemies near the Strategist do less damage for a while', () => {
     const world = world2();
     const [x, y] = arena(world);
     watch(world, x, y);
-    // Villagers only, so nobody starts a fight on their own.
-    const shaman = spawn(world, 1, 'shaman', x - 4.5, y - 3);
-    const friend = spawn(world, 1, 'villager', x + 3.2, y);
-    const enemies = [spawn(world, 2, 'villager', x + 3, y + 0.6), spawn(world, 2, 'villager', x + 3.6, y + 0.4)];
-    enemies[1]!.hp = 100;
+    const strategist = spawn(world, 1, 'general', x - 2, y);
+    const target = spawn(world, 1, 'villager', x + 0.7, y);
+    target.hp = 100;
+    const enemy = spawn(world, 2, 'club_fighter', x, y);
     run(world, 1);
-    applyCommand(world, 1, { type: 'ability', unitIds: [shaman.id], x: x + 3.3, y: y + 0.4 });
-    let struck = -1;
-    for (let i = 0; i < seconds(8) && struck < 0; i++) {
-      clearEvents(world);
-      stepWorld(world);
-      if (world.events.effects.some((e) => e.kind === 'lightning')) struck = i;
-    }
-    expect(struck).toBeGreaterThan(0);
-    expect(Math.hypot(shaman.x - (x + 3.3), shaman.y - (y + 0.4))).toBeLessThanOrEqual(7.05);
-    expect(world.units.has(enemies[0]!.id)).toBe(false);
-    expect(enemies[1]!.hp).toBe(60);
-    expect(friend.hp).toBe(unitType(friend.kind).hp);
-    expect(shaman.cast).toBe(null);
-    expect(shaman.abilityCooldown).toBeGreaterThan(seconds(35));
+    clearEvents(world);
+    applyCommand(world, 1, { type: 'ability', unitIds: [strategist.id], x: 0, y: 0 });
+    expect(world.events.effects.some((e) => e.kind === 'battle_cry')).toBe(true);
+    expect(enemy.buffUntil).toBeGreaterThan(world.tick);
+    expect(enemy.buffBonus).toBeLessThan(0);
+    // Its own side is not weakened.
+    expect(target.buffUntil).toBeLessThanOrEqual(world.tick);
+    applyCommand(world, 2, { type: 'attack', unitIds: [enemy.id], targetId: target.id });
+    enemy.attackCooldown = 0;
+    const before = target.hp;
+    run(world, 1);
+    expect(before - target.hp).toBeCloseTo(6 * 0.6, 5); // Club: 6 shock, 40% less.
   });
 
-  it("lightning ignores armor", () => {
+  it('the Strategist heals hurt friendly units nearby', () => {
     const world = world2();
     const [x, y] = arena(world);
-    watch(world, x, y);
-    const shaman = spawn(world, 1, 'shaman', x - 3, y);
-    const axe = spawn(world, 2, 'axe_warrior', x + 2, y);
-    run(world, 1);
-    applyCommand(world, 1, { type: 'ability', unitIds: [shaman.id], x: x + 2, y });
-    run(world, 1);
-    expect(axe.hp).toBe(110 - 40);
-  });
-
-  it('shamans heal hurt friendly units nearby', () => {
-    const world = world2();
-    const [x, y] = arena(world);
-    const shaman = spawn(world, 1, 'shaman', x, y);
-    const hurt = spawn(world, 1, 'axe_warrior', x + 2, y);
+    const strategist = spawn(world, 1, 'general', x, y);
+    const hurt = spawn(world, 1, 'mace_fighter', x + 2, y);
     hurt.hp = 30;
     run(world, seconds(5.1));
-    expect(hurt.hp).toBeGreaterThanOrEqual(30 + 4 * 5);
-    void shaman;
+    expect(hurt.hp).toBeGreaterThanOrEqual(30 + 3 * 5);
+    void strategist;
   });
 
   it('a watchtower shoots enemies in range but leaves animals alone', () => {

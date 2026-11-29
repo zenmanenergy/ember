@@ -6,10 +6,13 @@ import { movementCleanupSystem, movementSystem } from './systems/movement-system
 import { pathingSystem } from './systems/pathing-system';
 import { populationSystem, productionSystem } from './systems/production-system';
 import { taskSystem } from './systems/task-system';
-import { combatSystem, projectileSystem, towerSystem } from './systems/combat-system';
+import { transportSystem } from './systems/transport-system';
+import { combatSystem, plagueSystem, projectileSystem, towerSystem } from './systems/combat-system';
 import { defeatSystem } from './systems/defeat-system';
+import { airSystem } from './systems/air-system';
 import { abilitySystem } from './systems/ability-system';
 import { visibilitySystem } from './systems/visibility-system';
+import { wonderSystem } from './systems/wonder-system';
 import { emptyEvents } from './world';
 import type { World } from './world';
 
@@ -25,15 +28,19 @@ export function clearEvents(world: World): void {
 export function stepWorld(world: World): void {
   populationSystem(world);
   taskSystem(world);
+  transportSystem(world);
   pathingSystem(world);
   movementSystem(world);
   collisionSystem(world);
   movementCleanupSystem(world);
   abilitySystem(world);
+  plagueSystem(world);
   combatSystem(world);
+  airSystem(world);
   towerSystem(world);
   projectileSystem(world);
   productionSystem(world);
+  wonderSystem(world);
   visibilitySystem(world);
   defeatSystem(world);
   world.pathBudgetUsed = 0;

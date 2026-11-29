@@ -9,16 +9,22 @@
 //   2. defends: home soldiers attack enemies near its buildings
 //   3. runs the economy: idle villagers gather what is most needed, unfinished
 //      buildings get builders
-//   4. builds: Huts before it runs out of room, Gardens when berries run out,
-//      Stockpiles near far-off wood and stone, then military buildings in order
-//   5. trains villagers, saves up and advances to the Stone era, trains soldiers
+//   4. builds: Houses before it runs out of room, Gardens when berries run out
+//      (a Granary and Farms from the Copper era), Stockpiles near far-off wood,
+//      stone, gold and iron, then military buildings in order
+//   5b. researches its soldiers' upgrades (and on Normal and Hard, economy
+//      techs; on Hard, improvements too)
+//   5. trains villagers, saves up and advances era by era, trains soldiers
+//      that counter the enemy units it has seen (counters.ts), and siege
 //   6. sends attack waves at the nearest tribe, each one bigger than the last
-//   7. uses Lightning and War Cry when enough enemies are bunched up
+//   7. uses its heroes' and priests' abilities when the moment is right
 //
 // Everything is deterministic (no Math.random, no clocks), so a match with AI
 // players replays exactly from its seed and command log.
 
 import {
+  RESEARCH_QUEUE_BASE,
+  buildingHealth,
   ERAS,
   NATURE,
   POPULATION_CAP,
@@ -29,10 +35,18 @@ import {
   buildingKind,
   buildingType,
   canAfford,
+  costTotal,
   distanceToArea,
+  emptyResources,
   findNode,
   gathererCounts,
+  isNaval,
+  LINE_ROOT,
+  isTechQueued,
   playerById,
+  researchProblem,
+  techCost,
+  TECHS,
   unitKind,
   unitType,
 } from '@ember/shared';
@@ -50,6 +64,7 @@ import type {
 import { AI_SETTINGS } from './settings';
 import type { AiSettings } from './settings';
 import { findSpot } from './placement';
+import { counterWeights } from './counters';
 
 /** Most commands one decision can send. */
 const MAX_COMMANDS = 12;
@@ -66,21 +81,32 @@ const K = {
   hut: buildingKind('hut'),
   stockpile: buildingKind('stockpile'),
   garden: buildingKind('garden'),
+  farm: buildingKind('farm'),
+  granary: buildingKind('granary'),
   warriorCamp: buildingKind('warrior_camp'),
   hunterLodge: buildingKind('hunter_lodge'),
   shrine: buildingKind('shrine'),
   watchtower: buildingKind('watchtower'),
+  stable: buildingKind('stable'),
+  healingHouse: buildingKind('healing_house'),
+  siegeWorkshop: buildingKind('siege_workshop'),
+  dock: buildingKind('dock'),
+  tankFactory: buildingKind('tank_factory'),
+  airport: buildingKind('airport'),
+  aaGun: buildingKind('aa_gun'),
+  fighter: unitKind('fighter'),
+  fighterBomber: unitKind('fighter_bomber'),
+  bomber: unitKind('bomber'),
+  fishingBoat: unitKind('fishing_boat'),
+  warDog: unitKind('war_dog'),
   villager: unitKind('villager'),
-  runner: unitKind('runner'),
-  shaman: unitKind('shaman'),
-  chieftain: unitKind('chieftain'),
 };
 
-/** Army make-up by era, as relative weights. Units missing here aren't trained in that era. */
-const ARMY_MIX: Record<number, Record<string, number>> = {
-  1: { club_fighter: 4, rock_thrower: 3, runner: 2 },
-  2: { spear_fighter: 3, axe_warrior: 3, bow_hunter: 3, rock_thrower: 1 },
-};
+/** Seconds between research checks. */
+const RESEARCH_EVERY = 5;
+
+/** Enemy units it has seen count for half as much after this long (seconds) out of sight. */
+const ARMY_MEMORY_HALF_LIFE = 90;
 
 interface KnownBuilding {
   owner: number;
@@ -102,8 +128,10 @@ interface Wave {
   /** The current target and when the wave first went for it, to spot targets it can't reach. */
   focusId: number;
   focusSince: number;
-  /** Targets given up on (out of reach). */
-  ignore: Set<number>;
+  /** The focus target's health when last checked: while it keeps dropping, the wave is getting somewhere. */
+  focusHp: number;
+  /** Targets it couldn't get to, and the tick to try them again (the way may have opened, or it was being repaired). */
+  ignore: Map<number, number>;
 }
 
 /** What the AI sees this decision. Rebuilt every time it thinks. */
@@ -130,6 +158,14 @@ interface View {
   queuedTotal: number;
   nodeCounts: Map<number, number>;
   threats: Unit[];
+  /** Own fishing boats, and own warships. */
+  boats: Unit[];
+  fleet: Unit[];
+  /** Visible enemy boats and warships (kept out of enemies: land soldiers can't fight them). */
+  enemyShips: Unit[];
+  /** Own planes, and enemy planes seen in the air (kept out of army and enemies: they fly sorties). */
+  planes: Unit[];
+  enemyPlanes: Unit[];
 }
 
 export class AiPlayer {
@@ -138,7 +174,7 @@ export class AiPlayer {
   private nextThink: number;
   private commands: PlayerCommand[] = [];
   /** Resources left to spend this decision (so two orders don't count on the same wood). */
-  private cash: Resources = { food: 0, wood: 0, stone: 0 };
+  private cash: Resources = emptyResources();
   /** Kept back for the next era while saving for it. */
   private reserve: Cost = {};
   private view!: View;
@@ -157,6 +193,17 @@ export class AiPlayer {
   private readonly badPrey = new Set<number>();
   private mapSize = 0;
   private lastEngaged = false;
+  /** Enemy soldiers seen lately, by kind: what the army is built to beat. Fades when out of sight. */
+  private readonly seenArmy = new Map<number, number>();
+  /** The same for enemy warships. */
+  private readonly seenNavy = new Map<number, number>();
+  private nextDockCheck = 0;
+  private lastTick = 0;
+  /** Last tick enemy fishing boats or transports were seen: worth sinking. */
+  private enemyBoatsSeen = -1;
+  /** Most enemy planes seen in the air at once, fading out of mind (like seenArmy). */
+  private seenPlanes = 0;
+  private nextSortieCheck = 0;
   private rallyPoint: { x: number; y: number } | null = null;
 
   constructor(
@@ -188,11 +235,13 @@ export class AiPlayer {
     if (!player || player.defeated || world.winners) return [];
 
     this.commands = [];
+    this.lastTick = world.tick;
     this.cash = { ...player.resources };
     this.view = this.look(world, player);
     this.mapSize = world.map.size;
     this.rallyPoint = this.gatherPoint(world);
     this.remember(world);
+    this.noteEnemyArmy();
     this.reserve = this.savingForEra() ? (ERAS.find((era) => era.number === player.era + 1)?.advanceCost ?? {}) : {};
 
     this.defend(world);
@@ -203,7 +252,12 @@ export class AiPlayer {
     this.advanceEra();
     this.buildEconomy(world);
     this.buildMilitary(world);
+    this.buildDock(world);
     this.trainArmy();
+    this.research(world);
+    this.trainNavy();
+    this.useNavy(world);
+    this.useAir(world);
     this.setRallies();
     this.scout(world);
     this.attack(world);
@@ -225,7 +279,7 @@ export class AiPlayer {
       army: [],
       enemies: [],
       enemyBuildings: [],
-      gatherers: { food: [], wood: [], stone: [] },
+      gatherers: { food: [], wood: [], stone: [], gold: [], iron: [] },
       idle: [],
       builders: new Map(),
       farmers: new Map(),
@@ -233,6 +287,11 @@ export class AiPlayer {
       queuedTotal: 0,
       nodeCounts: gathererCounts(world),
       threats: [],
+      boats: [],
+      fleet: [],
+      enemyShips: [],
+      planes: [],
+      enemyPlanes: [],
     };
     const playing = new Set(world.players.filter((p) => !p.defeated).map((p) => p.id));
     const visible = world.visibility.get(this.playerId);
@@ -247,6 +306,7 @@ export class AiPlayer {
         if (!building.complete) view.unfinished.push(building);
         if (building.kind === K.hearth && (!view.hearth || building.complete)) view.hearth = building;
         for (const kind of building.queue) {
+          if (kind >= RESEARCH_QUEUE_BASE) continue; // Research and building upgrades, not units.
           view.queued.set(kind, (view.queued.get(kind) ?? 0) + 1);
           view.queuedTotal++;
         }
@@ -258,6 +318,15 @@ export class AiPlayer {
     for (const unit of world.units.values()) {
       if (unit.owner === this.playerId) {
         const type = unitType(unit.kind);
+        if (unit.air) {
+          view.planes.push(unit);
+          continue;
+        }
+        if (type.naval) {
+          if (type.gather) view.boats.push(unit);
+          else if (type.attack) view.fleet.push(unit);
+          continue;
+        }
         if (type.gather) {
           view.villagers.push(unit);
           const task = unit.task;
@@ -271,11 +340,14 @@ export class AiPlayer {
           } else if (!task && !unit.order && !unit.pathPending && unit.attackTargetId === 0) {
             view.idle.push(unit);
           }
-        } else if ((type.attack || type.heal) && unit.id !== this.scoutId) {
+        } else if ((type.attack || type.heal || type.ability) && unit.id !== this.scoutId) {
           view.army.push(unit);
         }
       } else if (unit.owner !== NATURE && playing.has(unit.owner) && !unit.carcass && canSee(unit.x, unit.y)) {
-        view.enemies.push(unit);
+        if (unit.air) {
+          if (unit.air.mode !== 'parked') view.enemyPlanes.push(unit);
+        } else if (isNaval(unit)) view.enemyShips.push(unit);
+        else view.enemies.push(unit);
       }
     }
 
@@ -337,6 +409,11 @@ export class AiPlayer {
     return (this.view.byKind.get(kind) ?? []).filter((building) => building.complete);
   }
 
+  /** Finished Gardens and Farms: food to farm. */
+  private fields(): Building[] {
+    return [...this.completed(K.garden), ...this.completed(K.farm)];
+  }
+
   /** Center of the base: the Hearth, or where the tribe started if it's gone. */
   private home(): { x: number; y: number } {
     const hearth = this.view.hearth;
@@ -382,8 +459,12 @@ export class AiPlayer {
   private savingForEra(): boolean {
     const { player, hearth } = this.view;
     const next = ERAS.find((era) => era.number === player.era + 1);
-    if (!next || !hearth?.complete || hearth.advance >= 0) return false;
-    return this.view.villagers.length >= this.settings.advanceAtVillagers && this.completed(K.warriorCamp).length > 0;
+    if (!next || next.number > this.settings.maxEra || !hearth?.complete || hearth.advance >= 0) return false;
+    if (this.completed(K.warriorCamp).length === 0) return false;
+    // Each era asks for a bigger economy, and past the Stone era an army to hold what it has.
+    const villagers = Math.min(this.settings.villagers, this.settings.advanceAtVillagers + 4 * (player.era - 1));
+    if (this.view.villagers.length < villagers) return false;
+    return player.era < 2 || this.view.army.length >= this.settings.firstWave;
   }
 
   // -------------------------------------------------------------------------
@@ -416,7 +497,8 @@ export class AiPlayer {
     const byTarget = new Map<number, number[]>();
     for (const unit of defenders) {
       if (unit.attackTargetId !== 0 && world.units.has(unit.attackTargetId)) continue;
-      if (!unitType(unit.kind).attack) continue;
+      const attack = unitType(unit.kind).attack;
+      if (!attack || attack.buildingsOnly) continue;
       let best: Unit | null = null;
       let bestDistance = Infinity;
       for (const enemy of threats) {
@@ -479,38 +561,40 @@ export class AiPlayer {
   /** How many villagers each resource should have right now. */
   private desiredGatherers(): Record<ResourceType, number> {
     const era = this.view.player.era;
+    // Gold pays for the Copper era, iron for the Bronze era; from then on soldiers cost both.
     const weights: Record<ResourceType, number> =
-      era === 1 ? { food: 0.5, wood: 0.38, stone: 0.12 } : { food: 0.45, wood: 0.33, stone: 0.22 };
+      era === 1
+        ? { food: 0.5, wood: 0.38, stone: 0.12, gold: 0, iron: 0 }
+        : era === 2
+          ? { food: 0.42, wood: 0.28, stone: 0.12, gold: 0.1, iron: 0.08 }
+          : { food: 0.3, wood: 0.2, stone: 0.06, gold: 0.2, iron: 0.24 };
+    // Plenty banked of something: put those workers on something else.
+    for (const type of RESOURCE_TYPES) {
+      const spare = this.view.player.resources[type] - (this.reserve[type] ?? 0);
+      if (spare > 400) weights[type] *= 0.4;
+    }
     // Saving for the next era: lean toward whatever is still missing.
-    const missing: Record<ResourceType, number> = { food: 0, wood: 0, stone: 0 };
+    const missing: Record<ResourceType, number> = emptyResources();
     let totalMissing = 0;
     for (const type of RESOURCE_TYPES) {
       missing[type] = Math.max(0, (this.reserve[type] ?? 0) - this.view.player.resources[type]);
       totalMissing += missing[type];
     }
-    if (totalMissing > 0) {
-      for (const type of RESOURCE_TYPES) weights[type] = weights[type] * 0.5 + (missing[type] / totalMissing) * 0.5;
-    } else {
-      // Plenty banked: put those workers on something else.
-      for (const type of RESOURCE_TYPES) if (this.view.player.resources[type] > 400) weights[type] *= 0.4;
-      const sum = weights.food + weights.wood + weights.stone;
-      for (const type of RESOURCE_TYPES) weights[type] /= sum;
+    const sum = costTotal(weights);
+    for (const type of RESOURCE_TYPES) {
+      weights[type] /= sum;
+      if (totalMissing > 0) weights[type] = weights[type] * 0.5 + (missing[type] / totalMissing) * 0.5;
     }
     const total = this.view.villagers.length;
-    return {
-      food: Math.round(weights.food * total),
-      wood: Math.round(weights.wood * total),
-      stone: Math.round(weights.stone * total),
-    };
+    const desired = emptyResources();
+    for (const type of RESOURCE_TYPES) desired[type] = Math.round(weights[type] * total);
+    return desired;
   }
 
   private assignGatherers(world: World): void {
     const desired = this.desiredGatherers();
-    const current: Record<ResourceType, number> = {
-      food: this.view.gatherers.food.length,
-      wood: this.view.gatherers.wood.length,
-      stone: this.view.gatherers.stone.length,
-    };
+    const current = emptyResources();
+    for (const type of RESOURCE_TYPES) current[type] = this.view.gatherers[type].length;
     const neediest = (): ResourceType[] =>
       [...RESOURCE_TYPES].sort((a, b) => desired[b] - current[b] - (desired[a] - current[a]));
 
@@ -557,7 +641,7 @@ export class AiPlayer {
   private findWork(world: World, resource: ResourceType, unit: Unit): { command: 'gather' | 'attack'; targetId: number } | null {
     const home = this.home();
     if (resource === 'food') {
-      for (const garden of this.completed(K.garden)) {
+      for (const garden of this.fields()) {
         if ((this.view.farmers.get(garden.id) ?? 0) === 0) {
           this.view.farmers.set(garden.id, 1);
           return { command: 'gather', targetId: garden.id };
@@ -587,7 +671,9 @@ export class AiPlayer {
     const drop = this.nearestDropOff(unit.x, unit.y) ?? home;
     const node =
       findNode(world, resource, drop.x, drop.y, 14, this.view.nodeCounts) ??
-      findNode(world, resource, home.x, home.y, 45, this.view.nodeCounts);
+      findNode(world, resource, home.x, home.y, 45, this.view.nodeCounts) ??
+      // Late in a long game the near deposits run out: go farther (a Stockpile follows them).
+      findNode(world, resource, home.x, home.y, 80, this.view.nodeCounts);
     if (!node) return null;
     this.view.nodeCounts.set(node.id, (this.view.nodeCounts.get(node.id) ?? 0) + 1);
     return { command: 'gather', targetId: node.id };
@@ -693,31 +779,52 @@ export class AiPlayer {
     this.reserve = {};
   }
 
-  /** Gardens when wild food runs out, Stockpiles near far-off wood and stone. */
+  /** Gardens when wild food runs out, Stockpiles near far-off wood, stone, gold and iron. */
   private buildEconomy(world: World): void {
     const home = this.home();
     const desired = this.desiredGatherers();
 
-    // Gardens: farmers wanted but no free garden, berries or deer.
-    const freeGardens = this.completed(K.garden).filter((garden) => (this.view.farmers.get(garden.id) ?? 0) === 0).length;
-    const gardensBuilding = (this.view.byKind.get(K.garden) ?? []).filter((garden) => !garden.complete).length;
+    // Gardens (Farms by a Granary from the Copper era): farmers wanted but no free field, berries or deer.
+    const farming = buildingType(K.farm).era <= this.view.player.era;
+    const field = farming ? K.farm : K.garden;
+    const freeGardens = this.fields().filter((garden) => (this.view.farmers.get(garden.id) ?? 0) === 0).length;
+    const gardensBuilding = [...(this.view.byKind.get(K.garden) ?? []), ...(this.view.byKind.get(K.farm) ?? [])].filter(
+      (garden) => !garden.complete,
+    ).length;
     const wildFood =
       findNode(world, 'food', home.x, home.y, 20, this.view.nodeCounts) !== null || this.nearestDeer(world, home.x, home.y, 18) !== null;
     if (
       desired.food > this.view.gatherers.food.length &&
       freeGardens === 0 &&
-      gardensBuilding < 2 &&
-      !wildFood &&
-      this.count(K.garden) < 20
+      gardensBuilding < Math.max(2, Math.ceil((desired.food - this.view.gatherers.food.length) / 3)) &&
+      // Wild food it can't get villagers onto (too far, or out of reach) doesn't count.
+      (!wildFood || this.view.gatherers.food.length < desired.food * 0.6) &&
+      this.count(field) < (farming ? this.settings.farms * Math.max(1, this.count(K.granary)) : 20)
     ) {
-      this.place(world, K.garden, home, { minDistance: 4, maxDistance: 18 }, 1);
+      if (!farming) {
+        this.place(world, K.garden, home, { minDistance: 4, maxDistance: 18 }, 1);
+      } else {
+        const granary = (this.view.byKind.get(K.granary) ?? []).find((b) => b.complete);
+        if (granary) {
+          const center = { x: granary.x + granary.size / 2, y: granary.y + granary.size / 2 };
+          this.place(world, K.farm, center, { minDistance: 2, maxDistance: 7, kind: K.farm }, 1);
+        }
+      }
+    }
+    // A Granary to farm around (more when the farms around the first are full).
+    if (farming && this.view.villagers.length >= 12) {
+      const granaries = this.view.byKind.get(K.granary) ?? [];
+      const full = this.count(K.farm) >= this.settings.farms * granaries.length;
+      if (granaries.every((b) => b.complete) && (granaries.length === 0 || (full && granaries.length < 3))) {
+        this.place(world, K.granary, home, { minDistance: 6 + granaries.length * 6, maxDistance: 22 }, 2);
+      }
     }
 
     // Stockpiles: look every 20 seconds.
     if (world.tick < this.nextStockpileCheck) return;
     this.nextStockpileCheck = world.tick + 20 * SECOND;
-    if (this.count(K.stockpile) >= 5 || (this.view.byKind.get(K.stockpile) ?? []).some((s) => !s.complete)) return;
-    for (const resource of ['wood', 'stone'] as const) {
+    if (this.count(K.stockpile) >= 8 || (this.view.byKind.get(K.stockpile) ?? []).some((s) => !s.complete)) return;
+    for (const resource of ['wood', 'stone', 'gold', 'iron'] as const) {
       if (this.view.gatherers[resource].length < 2) continue;
       // The free node nearest to where its gatherers are working.
       const workers = this.view.gatherers[resource];
@@ -735,7 +842,9 @@ export class AiPlayer {
   private buildMilitary(world: World): void {
     const villagers = this.view.villagers.length;
     if (villagers < 7) return;
-    const unfinishedMilitary = this.view.unfinished.some((b) => b.kind !== K.hut && b.kind !== K.garden && b.kind !== K.stockpile);
+    const unfinishedMilitary = this.view.unfinished.some(
+      (b) => b.kind !== K.hut && b.kind !== K.garden && b.kind !== K.farm && b.kind !== K.granary && b.kind !== K.stockpile,
+    );
     if (unfinishedMilitary) return;
 
     const era = this.view.player.era;
@@ -743,20 +852,148 @@ export class AiPlayer {
     const enemy = this.nearestEnemy(world);
     const facing = enemy ? { x: enemy.startX, y: enemy.startY } : undefined;
     const home = this.home();
+    const heroes = this.settings.usesHeroesAndPriests;
 
     const plan: Array<{ kind: number; want: number; builders: number; near?: number }> = [{ kind: K.warriorCamp, want: 1, builders: 2 }];
     if (era >= 2) {
       plan.push({ kind: K.hunterLodge, want: 1, builders: 2 });
-      if (this.settings.usesHeroesAndShamans) plan.push({ kind: K.shrine, want: 1, builders: 2 });
-      plan.push({ kind: K.watchtower, want: this.settings.towers, builders: 2, near: 1 });
+      if (heroes) plan.push({ kind: K.shrine, want: 1, builders: 2 });
+      plan.push({ kind: K.watchtower, want: Math.min(1, this.settings.towers), builders: 2, near: 1 });
+    }
+    if (era >= 3) {
+      plan.push({ kind: K.stable, want: 1, builders: 2 });
+      if (heroes) plan.push({ kind: K.healingHouse, want: 1, builders: 2, near: 1 });
+    }
+    if (era >= 4 && this.settings.siege > 0) plan.push({ kind: K.siegeWorkshop, want: 1, builders: 2 });
+    if (era >= 10) {
+      plan.push({ kind: K.tankFactory, want: 1, builders: 2 });
+      if (this.settings.planes > 0) plan.push({ kind: K.airport, want: 1, builders: 3 });
+      // Flak around the base once enemy planes have been over it.
+      if (this.seenPlanes > 0) plan.push({ kind: K.aaGun, want: Math.min(4, Math.ceil(this.seenPlanes / 2) + 1), builders: 1, near: 1 });
     }
     plan.push({ kind: K.warriorCamp, want: camps, builders: 2 });
+    if (era >= 2) plan.push({ kind: K.watchtower, want: this.settings.towers, builders: 2, near: 1 });
+    if (era >= 3 && villagers >= 24) plan.push({ kind: K.stable, want: Math.max(1, this.settings.warriorCamps), builders: 2 });
 
     for (const step of plan) {
       if (this.count(step.kind) >= step.want) continue;
       const options = step.near ? { minDistance: 5, maxDistance: 10, facing } : { minDistance: 6, maxDistance: 16, facing };
       this.place(world, step.kind, home, options, step.builders);
       return; // Wait for this one before planning the next.
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Water
+  // -------------------------------------------------------------------------
+
+  /** A Dock on the nearest coast once the Copper era economy is running. */
+  private buildDock(world: World): void {
+    const { player } = this.view;
+    if (player.era < buildingType(K.dock).era || this.view.villagers.length < 14 || this.count(K.dock) > 0) return;
+    if (this.settings.fishingBoats === 0 && this.settings.fleet === 0) return;
+    if (world.tick < this.nextDockCheck) return;
+    this.nextDockCheck = world.tick + 10 * SECOND;
+    this.place(world, K.dock, this.home(), { minDistance: 3, maxDistance: 34, coast: true }, 2);
+  }
+
+  /** Fishing boats while there's fish, and warships to answer the enemy's. */
+  private trainNavy(): void {
+    const { player } = this.view;
+    const dock = this.completed(K.dock)[0];
+    if (!dock || dock.queue.length >= 2) return;
+    let room = player.populationCap - player.population - this.view.queuedTotal;
+    if (room <= 0) return;
+    const queued = (kind: number) => this.view.queued.get(kind) ?? 0;
+    const saving = Object.keys(this.reserve).length > 0;
+
+    const boats = this.view.boats.length + queued(K.fishingBoat);
+    if (boats < this.settings.fishingBoats && canAffordAfterReserve(this.cash, this.reserve, unitType(K.fishingBoat).cost)) {
+      this.spend(unitType(K.fishingBoat).cost);
+      if (this.issue({ type: 'train', buildingId: dock.id, kind: K.fishingBoat })) {
+        this.view.queuedTotal++;
+        room--;
+      }
+    }
+    if (room <= 0 || saving) return;
+
+    // Warships only once enemy ships have been seen: as many warships as they have, plus a couple
+    // (enough to sink fishing boats, if that's all they have).
+    const enemyShips = [...this.seenNavy.values()].reduce((sum, n) => sum + n, 0);
+    const boatsLately = this.enemyBoatsSeen >= 0 && this.lastTick - this.enemyBoatsSeen < 180 * SECOND;
+    if (enemyShips < 0.5 && !boatsLately) return;
+    const warships = new Map<number, number>();
+    for (const unit of this.view.fleet) warships.set(unit.kind, (warships.get(unit.kind) ?? 0) + 1);
+    for (const [kind, count] of this.view.queued) if (unitType(kind).naval && unitType(kind).attack) warships.set(kind, (warships.get(kind) ?? 0) + count);
+    const fleetSize = [...warships.values()].reduce((sum, n) => sum + n, 0);
+    const want = Math.min(this.settings.fleet, Math.ceil(enemyShips) + 2);
+    if (fleetSize >= want) return;
+    const choices = buildingType(K.dock)
+      .trains.map(unitKind)
+      .filter((kind) => {
+        const type = unitType(kind);
+        return type.attack && player.research.canTrain(kind, player.era);
+      })
+      .sort((a, b) => a - b);
+    const enemy = new Map<number, number>();
+    for (const [kind, count] of this.seenNavy) if (count >= 0.5) enemy.set(kind, count);
+    const weights = counterWeights(choices, enemy);
+    const total = [...weights.values()].reduce((sum, n) => sum + n, 0);
+    let pick = -1;
+    let best = -Infinity;
+    for (const kind of choices) {
+      const shortfall = ((weights.get(kind) ?? 0) / total) * (fleetSize + 1) - (warships.get(kind) ?? 0);
+      if (shortfall > best && canAffordAfterReserve(this.cash, this.reserve, unitType(kind).cost)) {
+        best = shortfall;
+        pick = kind;
+      }
+    }
+    if (pick < 0) return;
+    this.spend(unitType(pick).cost);
+    if (this.issue({ type: 'train', buildingId: dock.id, kind: pick })) this.view.queuedTotal++;
+  }
+
+  /** Idle boats fish; warships go after enemy ships on the same water, or wait by the Dock. */
+  private useNavy(world: World): void {
+    const counts = this.view.nodeCounts;
+    for (const boat of this.view.boats) {
+      if (boat.task || boat.order || boat.pathPending || boat.attackTargetId !== 0) continue;
+      const fish = findNode(world, 'food', boat.x, boat.y, 40, counts, 0, true);
+      if (!fish) continue;
+      counts.set(fish.id, (counts.get(fish.id) ?? 0) + 1);
+      this.issue({ type: 'gather', unitIds: [boat.id], targetId: fish.id });
+    }
+
+    if (this.view.fleet.length === 0) return;
+    const water = world.water;
+    const byTarget = new Map<number, number[]>();
+    const waiting: number[] = [];
+    const dock = this.completed(K.dock)[0];
+    for (const ship of this.view.fleet) {
+      if (ship.attackTargetId !== 0 && world.units.has(ship.attackTargetId)) continue;
+      const region = water.region(Math.floor(ship.x), Math.floor(ship.y));
+      let target: Unit | null = null;
+      let bestDistance = Infinity;
+      for (const enemy of this.view.enemyShips) {
+        if (water.region(Math.floor(enemy.x), Math.floor(enemy.y)) !== region) continue;
+        // Warships first, then boats.
+        const distance = (enemy.x - ship.x) ** 2 + (enemy.y - ship.y) ** 2 + (unitType(enemy.kind).attack ? 0 : 400);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          target = enemy;
+        }
+      }
+      if (target) {
+        const list = byTarget.get(target.id) ?? [];
+        list.push(ship.id);
+        byTarget.set(target.id, list);
+      } else if (!ship.order && dock && distanceToArea(ship.x, ship.y, dock) > 8) {
+        waiting.push(ship.id);
+      }
+    }
+    for (const [targetId, unitIds] of byTarget) this.issue({ type: 'attack', unitIds, targetId });
+    if (waiting.length > 0 && dock) {
+      this.issue({ type: 'move', unitIds: waiting, x: dock.x + dock.size / 2, y: dock.y + dock.size / 2 });
     }
   }
 
@@ -777,23 +1014,37 @@ export class AiPlayer {
     // Leave food for the next villager while still growing.
     const keep: Cost = villagers < this.settings.villagers && !underAttack ? { food: 50 } : {};
 
-    const mix = ARMY_MIX[Math.min(player.era, 2)] ?? {};
     const armyKinds = new Map<number, number>();
     for (const unit of this.view.army) armyKinds.set(unit.kind, (armyKinds.get(unit.kind) ?? 0) + 1);
-    for (const [kind, count] of this.view.queued) if (kind !== K.villager) armyKinds.set(kind, (armyKinds.get(kind) ?? 0) + count);
+    for (const [kind, count] of this.view.queued) if (kind !== K.villager && !unitType(kind).air) armyKinds.set(kind, (armyKinds.get(kind) ?? 0) + count);
     let armySize = [...armyKinds.values()].reduce((sum, n) => sum + n, 0);
     let room = player.populationCap - player.population - this.view.queuedTotal;
 
     const buildings = [
-      ...this.completed(K.warriorCamp),
-      ...this.completed(K.hunterLodge),
-      ...this.completed(K.shrine),
+      ...[...this.view.byKind.entries()]
+        .filter(([kind]) => kind !== K.hearth && kind !== K.dock && buildingType(kind).trains.length > 0)
+        .flatMap(([, list]) => list.filter((b) => b.complete)),
       ...(this.view.hearth?.complete && this.view.hearth.advance < 0 ? [this.view.hearth] : []),
     ];
-    const totalWeight = Object.values(mix).reduce((sum, n) => sum + n, 0);
 
+    // Soldiers: what beats the enemy army seen lately, among what these buildings can train.
+    const fighters = new Set<number>();
     for (const building of buildings) {
-      if (armySize >= cap || room <= 0) return;
+      for (const id of buildingType(building.kind).trains) {
+        const kind = unitKind(id);
+        if (this.isFighter(kind)) fighters.add(kind);
+      }
+    }
+    const weights = counterWeights([...fighters].sort((a, b) => a - b), this.enemyFighters());
+    const totalWeight = [...weights.values()].reduce((sum, n) => sum + n, 0);
+    const siegeWant = player.era >= 4 && armySize >= 10 ? this.settings.siege : 0;
+
+    // The Airport first: planes don't count toward the army cap (they aren't part of a wave).
+    buildings.sort((a, b) => Number(b.kind === K.airport) - Number(a.kind === K.airport));
+    const planes = this.view.planes.length + [...this.view.queued].filter(([kind]) => unitType(kind).air).reduce((sum, [, n]) => sum + n, 0);
+    for (const building of buildings) {
+      if (room <= 0) return;
+      if (building.kind === K.airport ? planes >= this.settings.planes : armySize >= cap) continue;
       if (building.queue.length >= 2) continue;
       // Pick what this building trains that the army is shortest of.
       let pick = -1;
@@ -801,19 +1052,40 @@ export class AiPlayer {
       for (const id of buildingType(building.kind).trains) {
         const kind = unitKind(id);
         const type = unitType(kind);
-        if (type.era > player.era || kind === K.villager) continue;
-        const have = armyKinds.get(kind) ?? 0;
+        if (kind === K.villager || !player.research.canTrain(kind, player.era)) continue;
+        const have = type.air
+          ? this.view.planes.filter((unit) => unit.kind === kind).length + (this.view.queued.get(kind) ?? 0)
+          : (armyKinds.get(kind) ?? 0);
         let shortfall: number;
-        if (kind === K.chieftain) {
-          if (!this.settings.usesHeroesAndShamans || have > 0 || armySize < 8) continue;
+        if (type.hero) {
+          if (!this.settings.usesHeroesAndPriests || have > 0 || armySize < 8) continue;
           shortfall = 1;
-        } else if (kind === K.shaman) {
-          if (!this.settings.usesHeroesAndShamans) continue;
-          const want = this.difficulty === 'hard' ? 3 : 2;
+        } else if (type.class === 'priest') {
+          if (!this.settings.usesHeroesAndPriests) continue;
+          const want = this.difficulty === 'hard' ? 2 : 1;
+          if (have >= want) continue;
+          shortfall = (want - have) / want;
+        } else if (type.air) {
+          // A few planes: fighters against enemy planes, bombers and fighter-bombers otherwise.
+          const want = this.planeWant(kind);
+          if (have >= want) continue;
+          shortfall = (want - have) / want + 0.5;
+        } else if (type.attack?.airOnly) {
+          // Flak once enemy planes have been seen.
+          const want = Math.ceil(this.seenPlanes / 2);
+          if (have >= want) continue;
+          shortfall = (want - have) / want + 0.5;
+        } else if (!type.attack) {
+          // Siege towers: it doesn't use them (and they wouldn't count as army, so it would never stop).
+          continue;
+        } else if (type.class === 'siege' && !this.isFighter(kind)) {
+          // Rams for buildings, a thrower to break up crowds (just throwers and guns once rams are gone).
+          const rams = player.era < 8;
+          const want = type.attack?.buildingsOnly ? Math.ceil(siegeWant * 0.67) : rams ? Math.floor(siegeWant * 0.5) : siegeWant;
           if (have >= want) continue;
           shortfall = (want - have) / want;
         } else {
-          const weight = mix[id] ?? 0;
+          const weight = weights.get(kind) ?? 0;
           if (weight === 0) continue;
           shortfall = (weight / totalWeight) * (armySize + 1) - have;
         }
@@ -825,10 +1097,178 @@ export class AiPlayer {
       if (pick < 0 || !canAffordAfterReserve(this.cash, addCosts(this.reserve, keep), unitType(pick).cost)) continue;
       this.spend(unitType(pick).cost);
       if (!this.issue({ type: 'train', buildingId: building.id, kind: pick })) return;
-      armyKinds.set(pick, (armyKinds.get(pick) ?? 0) + 1);
-      armySize++;
+      if (!unitType(pick).air) {
+        armyKinds.set(pick, (armyKinds.get(pick) ?? 0) + 1);
+        armySize++;
+      }
       room--;
       this.view.queuedTotal++;
+    }
+  }
+
+  /** How many planes of this kind to keep. */
+  private planeWant(kind: number): number {
+    const total = this.settings.planes;
+    if (total <= 0) return 0;
+    if (this.seenPlanes > 0) {
+      // Fighters to match the enemy's planes, the rest bombers.
+      if (kind === K.fighter) return Math.min(total, Math.max(1, Math.ceil(this.seenPlanes)));
+      if (kind === K.bomber) return Math.max(0, total - Math.ceil(this.seenPlanes));
+      return 0;
+    }
+    if (kind === K.bomber) return Math.ceil(total / 2);
+    if (kind === K.fighterBomber) return Math.floor(total / 2);
+    return 0;
+  }
+
+  /**
+   * Sends ready planes out: fighters over the base when enemy planes are
+   * about, bombers at the enemy building the wave is headed for (or the
+   * nearest one known), fighter-bombers at enemy soldiers near the base or
+   * ahead of the wave.
+   */
+  private useAir(world: World): void {
+    if (this.view.planes.length === 0 || world.tick < this.nextSortieCheck) return;
+    this.nextSortieCheck = world.tick + 3 * SECOND;
+    const ready = this.view.planes.filter((unit) => unit.air?.mode === 'parked' && unit.air.rearm === 0 && !unit.air.queued);
+    if (ready.length === 0) return;
+    const home = this.home();
+    const fighters = ready.filter((unit) => unit.kind === K.fighter);
+    const strikers = ready.filter((unit) => unit.kind !== K.fighter);
+
+    // Fighters: chase enemy planes in sight, else wait for them.
+    const enemyPlane = this.view.enemyPlanes[0];
+    if (fighters.length > 0 && enemyPlane) {
+      this.issue({ type: 'attack', unitIds: fighters.map((unit) => unit.id), targetId: enemyPlane.id });
+    } else if (fighters.length > 0 && this.wave && this.seenPlanes > 0) {
+      // Cover the wave from enemy planes.
+      this.issue({ type: 'move', unitIds: fighters.map((unit) => unit.id), x: this.wave.target.x, y: this.wave.target.y });
+    }
+
+    // Bombers and fighter-bombers: enemies at the base first, then the wave's target, then any known building.
+    if (strikers.length === 0) return;
+    const threat = this.view.threats[0];
+    if (threat) {
+      this.issue({ type: 'attack', unitIds: strikers.map((unit) => unit.id), targetId: threat.id });
+      return;
+    }
+    const origin = this.wave ? this.wave.target : home;
+    let best: { id: number; distance: number } | null = null;
+    for (const [id, known] of this.knownBuildings) {
+      if (!world.buildings.has(id)) continue;
+      const distance = Math.hypot(known.x - origin.x, known.y - origin.y);
+      if (!best || distance < best.distance) best = { id, distance };
+    }
+    // Only once there is something to hit and an army to follow up (or a wave on its way).
+    if (best && (this.wave || this.view.army.length >= this.settings.firstWave)) {
+      const known = this.knownBuildings.get(best.id);
+      if (known) this.issue({ type: 'move', unitIds: strikers.map((unit) => unit.id), x: known.x + known.size / 2, y: known.y + known.size / 2 });
+    }
+  }
+
+  /**
+   * Research, a little at a time: line upgrades for soldiers it has (as soon
+   * as it can afford them), then (by difficulty) gathering and town techs,
+   * then improvements to its biggest lines and tower techs. Never while
+   * saving for the next era, and never two at once at one building.
+   */
+  private research(world: World): void {
+    if (world.tick % (RESEARCH_EVERY * SECOND) >= this.settings.thinkEvery) return;
+    if (Object.keys(this.reserve).length > 0 || this.view.threats.length > 0) return;
+    const { player } = this.view;
+    const lines = new Map<string, number>();
+    for (const unit of this.view.army) {
+      const root = LINE_ROOT[unit.kind] ?? '';
+      lines.set(root, (lines.get(root) ?? 0) + 1);
+    }
+    const level = this.settings.research;
+    // Keep enough back for a villager and a soldier or two.
+    const keep: Cost = { food: 100, wood: 60, gold: 40, iron: 40 };
+    const scored: Array<{ index: number; score: number }> = [];
+    TECHS.forEach((tech, index) => {
+      if (tech.era > player.era || player.research.has(index) || isTechQueued(world, this.playerId, index)) return;
+      let score = 0;
+      if (tech.kind === 'upgrade') {
+        const root = tech.unit ? (LINE_ROOT[unitKind(tech.unit)] ?? '') : '';
+        score = 10 + (lines.get(root) ?? 0);
+        if ((lines.get(root) ?? 0) === 0) return;
+      } else if (tech.kind === 'improve') {
+        if (level !== 'all') return;
+        const count = lines.get(tech.unit ?? '') ?? 0;
+        if (count < 6) return;
+        score = count / 2;
+      } else {
+        if (level === 'upgrades') return;
+        const gathering = tech.effects.some((e) => e.type === 'gather' || e.type === 'population');
+        const tower = tech.effects.some((e) => e.type === 'towerLevel');
+        if (gathering) score = 8;
+        else if (tower) score = level === 'all' && this.count(K.watchtower) > 0 ? 3 : 0;
+        else score = level === 'all' ? 1 : 0;
+        if (score === 0) return;
+      }
+      scored.push({ index, score });
+    });
+    scored.sort((a, b) => b.score - a.score || a.index - b.index);
+    let started = 0;
+    const used = new Set<number>();
+    for (const { index } of scored) {
+      if (started >= 2) return;
+      const tech = TECHS[index];
+      if (!tech) continue;
+      const building = [...this.view.byKind.entries()]
+        .filter(([kind]) => tech.buildings.includes(buildingType(kind).id))
+        .flatMap(([, list]) => list)
+        .find((b) => b.complete && !used.has(b.id) && b.queue.length === 0 && b.advance < 0 && researchProblem(world, player, b, index) === null);
+      if (!building) continue;
+      const cost = techCost(world, player, index);
+      if (!canAffordAfterReserve(this.cash, keep, cost)) continue;
+      this.spend(cost);
+      if (!this.issue({ type: 'research', buildingId: building.id, tech: index })) return;
+      used.add(building.id);
+      started++;
+    }
+  }
+
+  /** Line soldiers the counter-picking chooses between (not heroes, priests, siege or scouts). */
+  private isFighter(kind: number): boolean {
+    const type = unitType(kind);
+    const era = this.view.player.era;
+    if (!this.view.player.research.canTrain(kind, era) || !type.attack || type.hero) return false;
+    if (type.air || type.attack.airOnly) return false; // Planes and anti-aircraft are trained apart.
+    // Field guns that don't splash (the AT Gun) fight like soldiers; the rest of siege is trained apart.
+    if ((type.class === 'siege' && (type.attack.splash || type.attack.buildingsOnly)) || type.class === 'scout' || type.class === 'villager') return false;
+    // Units two or more eras old that never upgrade (slingers, brutes) are left behind.
+    return type.era >= era - 1 || type.class === 'infantry' || type.class === 'spear' || type.class === 'archer';
+  }
+
+  /** Enemy soldiers seen lately, by kind. */
+  private enemyFighters(): Map<number, number> {
+    const army = new Map<number, number>();
+    for (const [kind, count] of this.seenArmy) if (count >= 0.5) army.set(kind, count);
+    return army;
+  }
+
+  /** Updates what it knows of enemy armies: the most of each kind seen at once, fading out of sight. */
+  private noteEnemyArmy(): void {
+    const fade = 0.5 ** (this.settings.thinkEvery / (ARMY_MEMORY_HALF_LIFE * SECOND));
+    const visible = new Map<number, number>();
+    const fleet = new Map<number, number>();
+    for (const enemy of [...this.view.enemies, ...this.view.enemyShips]) {
+      const type = unitType(enemy.kind);
+      if (!type.attack || type.gather || type.attack.buildingsOnly) continue;
+      const seen = type.naval ? fleet : visible;
+      seen.set(enemy.kind, (seen.get(enemy.kind) ?? 0) + 1);
+    }
+    if (this.view.enemyShips.some((ship) => !unitType(ship.kind).attack)) this.enemyBoatsSeen = this.lastTick;
+    this.seenPlanes = Math.max(this.seenPlanes * fade, this.view.enemyPlanes.length);
+    if (this.seenPlanes < 0.3) this.seenPlanes = 0;
+    for (const [memory, now] of [[this.seenArmy, visible], [this.seenNavy, fleet]] as const) {
+      for (const [kind, count] of memory) {
+        const next = count * fade;
+        if (next < 0.1 && !now.has(kind)) memory.delete(kind);
+        else memory.set(kind, next);
+      }
+      for (const [kind, count] of now) memory.set(kind, Math.max(memory.get(kind) ?? 0, count));
     }
   }
 
@@ -836,7 +1276,7 @@ export class AiPlayer {
   private setRallies(): void {
     const ids: number[] = [];
     for (const [kind, list] of this.view.byKind) {
-      if (buildingType(kind).trains.length === 0 || kind === K.hearth) continue;
+      if (buildingType(kind).trains.length === 0 || kind === K.hearth || kind === K.dock) continue;
       for (const building of list) {
         if (building.complete && building.id && !this.rallied.has(building.id)) ids.push(building.id);
       }
@@ -853,7 +1293,7 @@ export class AiPlayer {
   private scout(world: World): void {
     if (this.difficulty === 'easy') return;
     if (this.scoutId === 0 && world.tick >= 5 * SECOND && world.tick < 60 * SECOND) {
-      const runner = this.view.army.find((unit) => unit.kind === K.runner);
+      const runner = this.view.army.find((unit) => unit.kind === K.warDog);
       const enemy = this.nearestEnemy(world);
       if (!runner || !enemy) return;
       this.scoutId = runner.id;
@@ -906,14 +1346,14 @@ export class AiPlayer {
 
     const cx = units.reduce((sum, unit) => sum + unit.x, 0) / units.length;
     const cy = units.reduce((sum, unit) => sum + unit.y, 0) / units.length;
-    const free = units.filter(
-      (unit) =>
-        unitType(unit.kind).attack &&
-        (unit.attackTargetId === 0 || (!world.units.has(unit.attackTargetId) && !world.buildings.has(unit.attackTargetId))),
-    );
+    const isRam = (unit: Unit) => unitType(unit.kind).attack?.buildingsOnly === true;
+    const busy = (unit: Unit) => unit.attackTargetId !== 0 && (world.units.has(unit.attackTargetId) || world.buildings.has(unit.attackTargetId));
+    const free = units.filter((unit) => unitType(unit.kind).attack && !isRam(unit) && !busy(unit));
+    const rams = units.filter((unit) => isRam(unit) && !busy(unit));
 
     // Fight what's close: soldiers first, then towers, then other buildings.
     const near = (x: number, y: number) => Math.hypot(x - cx, y - cy) < ENGAGE_RADIUS;
+    for (const [id, until] of wave.ignore) if (world.tick >= until) wave.ignore.delete(id);
     const enemyUnits = this.view.enemies.filter((enemy) => !wave.ignore.has(enemy.id) && near(enemy.x, enemy.y));
     const enemyBuildings = this.view.enemyBuildings.filter(
       (b) => !wave.ignore.has(b.id) && near(b.x + b.size / 2, b.y + b.size / 2),
@@ -932,19 +1372,40 @@ export class AiPlayer {
       ).id;
     }
     // The same target for too long: it's somewhere the wave can't get to. Leave it be.
+    const focusHp = (id: number) => {
+      const unit = world.units.get(id);
+      if (unit) return unit.hp;
+      const building = world.buildings.get(id);
+      return building ? buildingHealth(building) : 0;
+    };
     if (targetId !== wave.focusId) {
       wave.focusId = targetId;
       wave.focusSince = world.tick;
+      wave.focusHp = focusHp(targetId);
+    } else if (targetId !== 0 && focusHp(targetId) < wave.focusHp) {
+      // Still doing damage: not stuck.
+      wave.focusSince = world.tick;
+      wave.focusHp = focusHp(targetId);
     } else if (targetId !== 0 && world.tick - wave.focusSince > 40 * SECOND) {
-      wave.ignore.add(targetId);
+      wave.ignore.set(targetId, world.tick + 60 * SECOND);
       wave.focusId = 0;
       targetId = 0;
+    }
+    // Rams go for the nearest building in reach, whatever else is going on.
+    if (rams.length > 0 && enemyBuildings.length > 0) {
+      const building = closest(
+        enemyBuildings.map((b) => ({ id: b.id, x: b.x + b.size / 2, y: b.y + b.size / 2 })),
+        cx,
+        cy,
+      );
+      this.issue({ type: 'attack', unitIds: rams.map((u) => u.id), targetId: building.id });
+      rams.length = 0;
     }
     this.lastEngaged = targetId !== 0;
     if (targetId !== 0) {
       if (free.length > 0) this.issue({ type: 'attack', unitIds: free.map((u) => u.id), targetId });
-      // Healers follow the fight.
-      const healers = units.filter((unit) => !unitType(unit.kind).attack && !unit.order);
+      // Healers, priests and rams with nothing to ram follow the fight.
+      const healers = units.filter((unit) => (!unitType(unit.kind).attack || rams.includes(unit)) && !unit.order && !unit.cast);
       if (healers.length > 0) this.issue({ type: 'move', unitIds: healers.map((u) => u.id), x: cx, y: cy });
       return;
     }
@@ -1017,7 +1478,8 @@ export class AiPlayer {
       searching: false,
       focusId: 0,
       focusSince: 0,
-      ignore: new Set(),
+      focusHp: 0,
+      ignore: new Map(),
     };
     this.issue({ type: 'move', unitIds, x: target.x, y: target.y });
   }
@@ -1065,32 +1527,56 @@ export class AiPlayer {
   // -------------------------------------------------------------------------
 
   private useAbilities(): void {
-    if (!this.settings.usesHeroesAndShamans) return;
+    if (!this.settings.usesHeroesAndPriests) return;
     for (const unit of this.view.army) {
-      const ability = UNIT_TYPES[unit.kind]?.ability;
+      const ability = this.view.player.research.unit(unit.kind).ability;
       if (!ability || unit.abilityCooldown > 0 || unit.cast) continue;
-      if (ability.id === 'warcry') {
-        const close = this.view.enemies.filter((enemy) => Math.hypot(enemy.x - unit.x, enemy.y - unit.y) < ability.radius);
-        if (close.length >= 3) this.issue({ type: 'ability', unitIds: [unit.id], x: unit.x, y: unit.y });
-      } else if (ability.id === 'lightning') {
-        // The enemy with the most others bunched around it, within reach.
-        const reach = ability.range + 3;
-        const candidates = this.view.enemies.filter((enemy) => Math.hypot(enemy.x - unit.x, enemy.y - unit.y) < reach);
+      const near = (radius: number) =>
+        this.view.enemies.filter((enemy) => Math.hypot(enemy.x - unit.x, enemy.y - unit.y) < radius && !unitType(enemy.kind).gather).length;
+      if (ability.id === 'warcry' || ability.id === 'shield_wall' || ability.id === 'battle_cry') {
+        if (near(ability.radius) >= 3) this.issue({ type: 'ability', unitIds: [unit.id], x: unit.x, y: unit.y });
+      } else if (ability.id === 'rally') {
+        const hurt = this.view.army.filter(
+          (own) => Math.hypot(own.x - unit.x, own.y - unit.y) < ability.radius && own.hp < unitType(own.kind).hp * 0.5,
+        ).length;
+        if (hurt >= 4) this.issue({ type: 'ability', unitIds: [unit.id], x: unit.x, y: unit.y });
+      } else if (ability.id === 'lightning' || ability.id === 'plague') {
+        const best = this.bunched(unit, ability.range + 3, ability.radius, 2);
+        if (best) this.issue({ type: 'ability', unitIds: [unit.id], x: best.x, y: best.y });
+      } else if (ability.id === 'convert') {
+        // The most valuable enemy soldier in reach (heroes can't be converted).
         let best: Unit | null = null;
-        let bestCount = 2;
-        for (const enemy of candidates) {
-          let count = 0;
-          for (const other of candidates) {
-            if (Math.hypot(other.x - enemy.x, other.y - enemy.y) <= ability.radius) count++;
-          }
-          if (count > bestCount) {
-            bestCount = count;
+        let bestValue = 100;
+        for (const enemy of this.view.enemies) {
+          const type = unitType(enemy.kind);
+          if (type.hero || Math.hypot(enemy.x - unit.x, enemy.y - unit.y) > ability.range + 2) continue;
+          const value = costTotal(type.cost);
+          if (value > bestValue) {
+            bestValue = value;
             best = enemy;
           }
         }
         if (best) this.issue({ type: 'ability', unitIds: [unit.id], x: best.x, y: best.y });
       }
     }
+  }
+
+  /** The enemy within reach with the most others within radius of it (more than `more`), or null. */
+  private bunched(unit: Unit, reach: number, radius: number, more: number): Unit | null {
+    const candidates = this.view.enemies.filter((enemy) => Math.hypot(enemy.x - unit.x, enemy.y - unit.y) < reach);
+    let best: Unit | null = null;
+    let bestCount = more;
+    for (const enemy of candidates) {
+      let count = 0;
+      for (const other of candidates) {
+        if (Math.hypot(other.x - enemy.x, other.y - enemy.y) <= radius) count++;
+      }
+      if (count > bestCount) {
+        bestCount = count;
+        best = enemy;
+      }
+    }
+    return best;
   }
 }
 

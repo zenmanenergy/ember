@@ -48,6 +48,13 @@ const WALL_DIRECTIONS: ReadonlyArray<[bit: number, dx: number, dy: number]> = [
   [2, -32, 16],
 ];
 
+/** A squared stone block for stone walls and gates, standing on (x, y). */
+function stoneBlock(g: Graphics, x: number, y: number, height: number): void {
+  g.poly([x - 9, y, x - 9, y - height, x, y - height - 5, x, y + 5]).fill(0x8a8a90);
+  g.poly([x, y + 5, x, y - height - 5, x + 9, y - height, x + 9, y]).fill(0x6e6e74);
+  g.poly([x - 9, y - height, x, y - height - 5, x + 9, y - height, x, y - height + 5]).fill(0xaaaab0);
+}
+
 function stake(g: Graphics, x: number, y: number, height: number, fill: number): void {
   g.poly([x - 3.5, y, x - 3.5, y - height, x, y - height - 6, x + 3.5, y - height, x + 3.5, y]).fill(fill);
 }
@@ -117,6 +124,73 @@ export function drawBody(g: Graphics, id: string, color: number, era = 1, wallMa
       g.rect(-3.5, -16, 7, 3).fill(color);
       break;
     }
+    case 'stone_wall': {
+      // Back connectors first so nearer blocks are drawn over them.
+      for (const [bit, dx, dy] of WALL_DIRECTIONS) {
+        if (!(wallMask & bit)) continue;
+        for (const t of [0.75, 0.5, 0.25]) stoneBlock(g, dx * t, dy * t, 20);
+      }
+      stoneBlock(g, 0, 0, 24);
+      g.rect(-6, -18, 12, 3).fill(color);
+      break;
+    }
+    case 'gate': {
+      // Two stone pillars with a timber door between, turned along the wall it sits in.
+      const along = (wallMask & 5) !== 0 && (wallMask & 10) === 0; // walls east-west: the gate runs down to the right
+      const [ax, ay] = along ? [-14, -7] : [14, -7];
+      stoneBlock(g, ax, ay, 34);
+      g.poly([ax, ay - 22, -ax, -ay - 22, -ax, -ay - 2, ax, ay - 2]).fill(WOOD);
+      g.moveTo(ax, ay - 12).lineTo(-ax, -ay - 12).stroke({ width: 2, color: 0x3a2412 });
+      g.poly([ax, ay - 34, -ax, -ay - 34, -ax, -ay - 28, ax, ay - 28]).fill(STONE);
+      stoneBlock(g, -ax, -ay, 34);
+      g.rect(-ax - 4, -ay - 40, 8, 4).fill(color);
+      break;
+    }
+    case 'stable':
+      g.poly([-56, 6, -56, -20, 0, -48, 56, -20, 56, 6, 0, 34]).fill(WOOD_LIGHT);
+      g.poly([-62, -16, 0, -70, 0, -44, -56, -12]).fill(THATCH);
+      g.poly([0, -70, 62, -16, 56, -12, 0, -44]).fill(THATCH_DARK);
+      for (let i = 0; i < 3; i++) g.poly([-44 + i * 16, 4 + i * 8, -44 + i * 16, -14 + i * 8, -32 + i * 16, -8 + i * 8, -32 + i * 16, 10 + i * 8]).fill(0x2a1e14);
+      g.moveTo(14, 24).lineTo(50, 6).moveTo(14, 16).lineTo(50, -2).stroke({ width: 2.5, color: WOOD }); // paddock rails
+      g.ellipse(34, 2, 8, 4).fill(0xc8a050); // hay
+      g.moveTo(0, -70).lineTo(0, -84).stroke({ width: 2, color: WOOD });
+      g.poly([0, -84, 16, -79, 0, -74]).fill(color);
+      break;
+    case 'dock':
+      // Plank deck on posts over the water, with a boat shed and a crane.
+      for (const [px, py] of [[-60, 0], [0, 30], [60, 0], [0, -30]] as const) g.rect(px - 2, py - 2, 4, 12).fill(0x3a2412);
+      g.poly([-62, 0, 0, -31, 62, 0, 0, 31]).fill(WOOD_LIGHT);
+      g.poly([-62, 0, 0, 31, 0, 37, -62, 6]).fill(WOOD);
+      g.poly([0, 31, 62, 0, 62, 6, 0, 37]).fill(0x5a3a1e);
+      for (let i = -3; i <= 3; i++) g.moveTo(-54 + (i + 3) * 9, 4 + (i + 3) * 4.5 - 27).lineTo(-54 + (i + 3) * 9 + 54, 4 + (i + 3) * 4.5).stroke({ width: 1, color: WOOD });
+      g.poly([-42, -4, -42, -30, -14, -44, 14, -30, 14, -4, -14, 10]).fill(WOOD);
+      g.poly([-48, -26, -14, -56, -14, -40, -42, -22]).fill(THATCH);
+      g.poly([-14, -56, 20, -26, 14, -22, -14, -40]).fill(THATCH_DARK);
+      g.poly([-22, 6, -22, -14, -6, -20, -6, 0]).fill(0x2a1e14);
+      g.moveTo(34, 4).lineTo(34, -46).lineTo(56, -38).stroke({ width: 3, color: 0x5a3a1e }); // crane
+      g.moveTo(56, -38).lineTo(56, -18).stroke({ width: 1, color: 0xc8c0a0 });
+      g.rect(52, -18, 8, 6).fill(0x8a6a40);
+      g.moveTo(-14, -56).lineTo(-14, -72).stroke({ width: 2, color: WOOD });
+      g.poly([-14, -72, 2, -67, -14, -62]).fill(color);
+      break;
+    case 'healing_house':
+      g.poly([-34, 6, -34, -16, 0, -34, 34, -16, 34, 6, 0, 24]).fill(0xd8ccb0);
+      g.poly([-40, -12, 0, -52, 0, -32, -34, -10]).fill(THATCH);
+      g.poly([0, -52, 40, -12, 34, -10, 0, -32]).fill(THATCH_DARK);
+      g.poly([-6, 16, -6, 0, 6, -6, 6, 10]).fill(0x2a1e14);
+      g.rect(14, -14, 12, 4).fill(0x4ac060).rect(18, -18, 4, 12).fill(0x4ac060); // healing sign
+      g.rect(-28, -10, 14, 3).fill(color);
+      break;
+    case 'siege_workshop':
+      g.poly([-56, 6, -56, -18, 0, -46, 56, -18, 56, 6, 0, 34]).fill(WOOD);
+      g.poly([-60, -14, 0, -62, 0, -42, -56, -10]).fill(WOOD_LIGHT);
+      g.poly([0, -62, 60, -14, 56, -10, 0, -42]).fill(0x7a5030);
+      g.moveTo(-30, 20).lineTo(-6, -24).moveTo(-30, 20).lineTo(6, 20).stroke({ width: 4, color: 0x5a3a1e }); // a throwing arm
+      g.circle(-6, -26, 5).fill(STONE);
+      g.circle(28, 14, 7).fill(0x3a2412).circle(44, 6, 7).fill(0x3a2412); // wheels
+      g.moveTo(-50, -2).lineTo(-50, -40).stroke({ width: 2, color: WOOD });
+      g.poly([-50, -40, -32, -35, -50, -30]).fill(color);
+      break;
     case 'hearth':
       tent(0, -22, 18, 34);
       tent(-34, 2, 18, 34);
@@ -165,6 +239,133 @@ export function drawBody(g: Graphics, id: string, color: number, era = 1, wallMa
       g.circle(-30, 12, 5).fill(STONE);
       break;
     }
+    case 'settlement':
+      tent(-16, -6, 16, 30);
+      tent(18, 8, 16, 30);
+      g.ellipse(-4, 16, 10, 5).fill(0x4a4a4a);
+      g.poly([-9, 16, -4, 2, 1, 16]).fill(0xe8682a);
+      break;
+    case 'farm':
+      g.poly(diamond(-1.4, -1.4, 2.8, 2.8)).fill(0x7a5a2e);
+      for (let row = -3; row <= 3; row++) {
+        const y = row * 7;
+        const reach = 40 - Math.abs(row) * 11;
+        g.moveTo(-reach, y).lineTo(reach, y).stroke({ width: 3, color: 0xd8b84a }); // grain rows
+      }
+      g.moveTo(-40, 2).lineTo(-40, -16).stroke({ width: 2, color: WOOD });
+      g.rect(-46, -20, 12, 6).fill(color);
+      break;
+    case 'granary':
+      // A round storehouse on stilts with a conical roof.
+      for (const x of [-22, -8, 8, 22]) g.moveTo(x, 12).lineTo(x, -2).stroke({ width: 3, color: WOOD });
+      g.ellipse(0, -2, 30, 14).fill(MUD);
+      g.rect(-30, -34, 60, 32).fill(MUD);
+      g.ellipse(0, -34, 30, 14).fill(0xb08a60);
+      g.poly([-36, -32, 0, -76, 36, -32]).fill(THATCH);
+      g.poly([0, -76, 36, -32, 8, -32]).fill(THATCH_DARK);
+      g.rect(-6, -22, 12, 18).fill(0x2a1e14);
+      g.rect(-26, -30, 52, 4).fill(color);
+      break;
+    case 'university':
+      g.poly([-58, 10, -58, -24, 0, -54, 58, -24, 58, 10, 0, 40]).fill(0xd8d0c0);
+      g.poly([-64, -20, 0, -76, 0, -50, -58, -20]).fill(0x8a4a3a);
+      g.poly([0, -76, 64, -20, 58, -20, 0, -50]).fill(0x6e3a2e);
+      for (let i = 0; i < 5; i++) g.rect(-44 + i * 20, -16 + Math.abs(i - 2) * 4, 6, 26).fill(0xf0ead8); // columns
+      g.rect(-40, -26, 80, 4).fill(color);
+      break;
+    case 'fortress':
+      g.poly([-66, 8, -66, -30, 0, -62, 66, -30, 66, 8, 0, 40]).fill(0x8a8a90);
+      g.poly([-66, -30, 0, -62, 66, -30, 0, 2]).fill(0xaaaab0);
+      for (const [x, y] of [[-60, -10], [60, -10], [0, -48], [0, 26]] as const) {
+        g.rect(x - 10, y - 46, 20, 46).fill(0x7a7a80);
+        g.poly([x - 12, y - 46, x, y - 62, x + 12, y - 46]).fill(0x5a4a3a);
+      }
+      g.moveTo(0, -94).lineTo(0, -120).stroke({ width: 2, color: WOOD });
+      g.poly([0, -120, 20, -114, 0, -108]).fill(color);
+      break;
+    case 'capitol':
+      g.poly([-70, 10, -70, -24, 0, -60, 70, -24, 70, 10, 0, 46]).fill(0xe0d8c8);
+      g.poly([-76, -20, 0, -84, 0, -58, -70, -20]).fill(0x9a6a3a);
+      g.poly([0, -84, 76, -20, 70, -20, 0, -58]).fill(0x7a5030);
+      g.ellipse(0, -84, 18, 10).fill(0xd8b040); // dome
+      g.circle(0, -92, 14).fill(0xd8b040);
+      for (let i = 0; i < 6; i++) g.rect(-50 + i * 20, -14 + Math.abs(i - 2.5) * 3, 6, 28).fill(0xf8f0e0);
+      g.moveTo(0, -106).lineTo(0, -128).stroke({ width: 2, color: WOOD });
+      g.poly([0, -128, 22, -122, 0, -116]).fill(color);
+      break;
+    case 'tower_of_babylon':
+      for (let i = 0; i < 6; i++) {
+        const w = 70 - i * 11;
+        const y = 10 - i * 22;
+        g.poly([-w, y, 0, y + w / 2, w, y, w, y - 18, 0, y - 18 + w / 2, -w, y - 18]).fill(i % 2 ? 0xc8a878 : 0xb89868);
+      }
+      g.rect(-6, -130, 12, 14).fill(color);
+      break;
+    case 'temple_of_zeus':
+    case 'library_of_alexandria':
+    case 'coliseum': {
+      const roof = id === 'temple_of_zeus' ? 0xc0b090 : id === 'library_of_alexandria' ? 0x8a6a4a : 0xd8c8a0;
+      g.poly([-74, 14, -74, -20, 0, -56, 74, -20, 74, 14, 0, 50]).fill(0xf0e8d8);
+      if (id === 'coliseum') {
+        g.ellipse(0, -10, 74, 40).fill(0xd8c8a0);
+        g.ellipse(0, -14, 52, 26).fill(0xb8a070);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          g.rect(Math.cos(a) * 64 - 3, Math.sin(a) * 34 - 24, 6, 20).fill(0x9a8a6a);
+        }
+      } else {
+        g.poly([-80, -18, 0, -88, 80, -18, 0, -40]).fill(roof);
+        for (let i = 0; i < 8; i++) g.rect(-63 + i * 18, -18 + Math.abs(i - 3.5) * 4, 6, 34).fill(0xffffff);
+      }
+      g.rect(-30, -4, 60, 5).fill(color);
+      break;
+    }
+    case 'pharos_lighthouse':
+      g.poly([-50, 10, 0, 36, 50, 10, 0, -16]).fill(0xd8d0c0);
+      g.poly([-22, 6, -16, -110, 16, -110, 22, 6]).fill(0xe8e0d0);
+      g.poly([-16, -110, -12, -130, 12, -130, 16, -110]).fill(0xd8d0c0);
+      g.circle(0, -138, 10).fill(0xffd25a);
+      g.circle(0, -138, 18).fill({ color: 0xffe080, alpha: 0.35 });
+      g.rect(-18, -60, 36, 5).fill(color);
+      break;
+    case 'ishtar_gates':
+      for (const x of [-46, 46]) g.rect(x - 22, -100, 44, 110).fill(0x2a5aa8);
+      g.rect(-24, -70, 48, 80).fill(0x2a5aa8);
+      g.poly([-14, 10, -14, -40, 0, -54, 14, -40, 14, 10]).fill(0x1a1410);
+      for (let y = -90; y < 0; y += 20) for (const x of [-46, 46]) g.rect(x - 8, y, 16, 6).fill(0xd8b040); // golden animals
+      for (const x of [-60, -32, 32, 60]) g.rect(x - 5, -110, 10, 10).fill(0x2a5aa8);
+      g.rect(-20, -64, 40, 4).fill(color);
+      break;
+    case 'tank_factory':
+      // A brick works hall with a saw-tooth roof and a chimney.
+      g.poly([-58, 8, -58, -22, 0, -50, 58, -22, 58, 8, 0, 36]).fill(0x8a4a3a);
+      for (let i = 0; i < 4; i++) {
+        const x = -48 + i * 24;
+        g.poly([x, -24 - i * 0, x + 12, -40, x + 24, -24]).fill(i % 2 ? 0x5a5e66 : 0x6a6e76);
+      }
+      g.rect(30, -76, 10, 50).fill(0x5a3a2e);
+      g.circle(35, -82, 6).fill({ color: 0x9a9a9a, alpha: 0.5 }).circle(40, -92, 8).fill({ color: 0xaaaaaa, alpha: 0.4 });
+      g.poly([-16, 26, -16, 2, 16, -12, 16, 12]).fill(0x2a2a2a); // shop door
+      g.rect(-44, -14, 24, 5).fill(color);
+      break;
+    case 'airport':
+      // A runway across the ground, a hangar and a control tower.
+      g.poly(diamond(-1.9, -1.9, 3.8, 3.8)).fill(0x6a6e60);
+      g.poly([-78, 8, 46, -54, 58, -48, -66, 14]).fill(0x4a4a4e); // runway
+      for (let i = 0; i < 6; i++) g.moveTo(-60 + i * 20, 2 - i * 10).lineTo(-52 + i * 20, -2 - i * 10).stroke({ width: 2, color: 0xe8e8e8 });
+      g.poly([10, 30, 10, 4, 52, -18, 52, 8]).fill(0x7a7e86);
+      g.poly([6, 6, 31, -24, 56, -16, 52, -18, 10, 4]).fill(0x5a5e66); // hangar roof
+      g.rect(-50, -54, 12, 44).fill(0xb8b0a0).rect(-56, -64, 24, 12).fill(0x7aa0c0); // control tower
+      g.moveTo(-44, -64).lineTo(-44, -84).stroke({ width: 2, color: WOOD });
+      g.poly([-44, -84, -26, -79, -44, -74]).fill(color);
+      break;
+    case 'aa_gun':
+      g.ellipse(0, 4, 20, 10).fill(0x6a6e60);
+      for (let i = 0; i < 6; i++) g.circle(Math.cos(i) * 16, 4 + Math.sin(i) * 8, 4).fill(0x8a7a5a); // sandbags
+      g.rect(-6, -12, 12, 10).fill(0x4a4e3a);
+      g.moveTo(-2, -10).lineTo(8, -36).moveTo(3, -10).lineTo(13, -36).stroke({ width: 3, color: 0x2a2a30 });
+      g.rect(-10, -4, 20, 3).fill(color);
+      break;
     default:
       g.rect(-20, -30, 40, 30).fill(color);
   }
@@ -322,12 +523,13 @@ export class BuildingLayer {
     // Wall segments by tile, so each one can join up with its neighbors.
     const walls = new Map<number, number>();
     for (const building of buildings.values()) {
-      if (buildingType(building.kind).wall) walls.set(building.y * 65536 + building.x, building.owner);
+      const type = buildingType(building.kind);
+      if (type.wall || type.gate) walls.set(building.y * 65536 + building.x, building.owner);
     }
     for (const building of buildings.values()) {
       let sprite = this.sprites.get(building.id);
       const era = this.eraOf(building.owner);
-      const mask = buildingType(building.kind).wall ? wallMask(walls, building) : 0;
+      const mask = buildingType(building.kind).wall || buildingType(building.kind).gate ? wallMask(walls, building) : 0;
       const key = `${building.built}|${building.hp}|${building.queue?.length ?? 0}|${building.train ?? 0}|${building.advance ?? -1}|${selectedId === building.id}|${era}|${mask}`;
       if (!sprite) sprite = this.create(building);
       if (sprite.key !== key) {
@@ -608,7 +810,7 @@ export class BuildingLayer {
 
 /** Full health for what's built so far (an unfinished building is weaker). */
 export function buildingMaxHp(building: BuildingSnapshot): number {
-  const hp = buildingType(building.kind).hp;
+  const hp = building.maxHp;
   return building.built >= 1000 ? hp : hp * Math.max(0.1, building.built / 1000);
 }
 

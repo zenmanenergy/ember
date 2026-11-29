@@ -1,21 +1,51 @@
 // Selecting and ordering units.
-//   Left click            select a unit (your own units win over enemies)
-//   Left drag             box select your units
-//   Shift + click / drag  add to (or remove from) the selection
-//   Double click          select all your units of that type on screen
-//   Right click           order the selected units (move, gather, build) or set a building's rally point
-//   Esc                   clear the selection
-//   Ctrl + 1-9            save the selection as a control group
-//   1-9                   select a control group (press twice to jump to it)
+//   Left click                   select a unit (your own units win over enemies)
+//   Left drag                    box select your units
+//   Shift or Ctrl + click / drag add to (or remove from) the selection, one unit at a time
+//   Double click                 select all your units of that type in view
+//   Right click                  order the selected units (move, gather, build) or set a building's rally point
+//   Esc                          clear the selection
+//   Ctrl + 1-9                   save the selection as a control group
+//   Shift + 1-9                  add the selection to a control group
+//   1-9                          select a control group (press twice to jump to it)
+//   Alt + 1-9                    select a control group and jump to it
+// (The same keys as Empire Earth.)
 
 import type { Camera } from '../render/camera';
-import { UNIT_HIT_OFFSET_Y, UNIT_HIT_RADIUS } from '../render/unit-layer';
+import type { UnitHitBox } from '../render/unit-layer';
 import type { UnitView } from '../net/snapshot-store';
 import { el } from '../hud/dom';
 
 /** Mouse movement (pixels) before a click becomes a box drag. */
-const DRAG_THRESHOLD = 6;
+const DRAG_THRESHOLD = 8;
+/** Zoomed out, a unit's clickable box never gets smaller than this on screen (pixels). */
+const MIN_HIT_HALF_WIDTH = 8;
+const MIN_HIT_HEIGHT = 18;
+/** A click this close to a unit's box (pixels) still picks it, if nothing was hit directly. */
+const NEAR_MISS = 10;
+/** Right-click orders are stricter, so a move next to an enemy doesn't turn into an attack. */
+export const ORDER_NEAR_MISS = 3;
+
+/** A unit's clickable box on screen. */
+interface ScreenBox {
+  id: number;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  /** Body center, for choosing between overlapping units. */
+  cx: number;
+  cy: number;
+}
 const DOUBLE_TAP_MS = 400;
+/**
+ * Two clicks this close in time count as a double click, if they hit the same
+ * unit or land this close together (pixels). Detected here rather than with
+ * the browser's dblclick event, which Windows drops if the mouse moves more
+ * than about 4 pixels between the clicks.
+ */
+const DOUBLE_CLICK_MS = 450;
+const DOUBLE_CLICK_SLOP = 14;
 
 export interface SelectionHandlers {
   /** Right click: the game decides what it means from what's selected and what's under the cursor. */
@@ -38,6 +68,7 @@ export class SelectionInput {
   private dragging = false;
   private readonly groups = new Map<number, number[]>();
   private lastGroupKey = { group: 0, time: 0 };
+  private lastClick = { time: -Infinity, unit: null as number | null, x: 0, y: 0 };
   private readonly abort = new AbortController();
 
   constructor(
@@ -46,7 +77,7 @@ export class SelectionInput {
     private readonly camera: Camera,
     private readonly myId: number,
     private readonly units: () => Map<number, UnitView>,
-    private readonly screenPositions: () => Iterable<{ id: number; x: number; y: number }>,
+    private readonly screenPositions: () => Iterable<UnitHitBox>,
     private readonly handlers: SelectionHandlers,
   ) {
     this.box = el('div', { class: 'select-box' });
@@ -57,7 +88,6 @@ export class SelectionInput {
     canvas.addEventListener('mousedown', (event) => this.onMouseDown(event), options);
     window.addEventListener('mousemove', (event) => this.onMouseMove(event), options);
     window.addEventListener('mouseup', (event) => this.onMouseUp(event), options);
-    canvas.addEventListener('dblclick', (event) => this.onDoubleClick(event), options);
     window.addEventListener('keydown', (event) => this.onKeyDown(event), options);
     window.addEventListener('blur', () => this.cancelDrag(), options);
   }
@@ -144,28 +174,54 @@ export class SelectionInput {
     const wasDrag = this.dragging;
     this.cancelDrag();
 
+    const additive = event.shiftKey || event.ctrlKey;
     if (wasDrag) {
-      this.selectBox(start, end, event.shiftKey);
+      this.selectBox(start, end, additive);
+      return;
+    }
+
+    const hit = this.unitAt(end);
+    const now = performance.now();
+    const last = this.lastClick;
+    const isDouble =
+      hit !== null &&
+      now - last.time < DOUBLE_CLICK_MS &&
+      (last.unit === hit || Math.hypot(end.x - last.x, end.y - last.y) <= DOUBLE_CLICK_SLOP);
+    // After a double click, a third click starts over instead of counting as another double.
+    this.lastClick = isDouble ? { time: -Infinity, unit: null, x: 0, y: 0 } : { time: now, unit: hit, x: end.x, y: end.y };
+
+    if (hit !== null && isDouble && this.units().get(hit)?.owner === this.myId) {
+      this.selectSameKindInView(hit, additive);
     } else {
-      this.selectAt(end, event.shiftKey);
+      this.selectAt(end, additive);
     }
   }
 
-  private onDoubleClick(event: MouseEvent): void {
-    const hit = this.unitAt(this.local(event));
+  /**
+   * Selects every one of your units of the same kind as `unitId` that you can
+   * see: on screen and not hidden under the top bar, minimap or panels.
+   * additive (Shift or Ctrl) adds them to the current selection.
+   */
+  private selectSameKindInView(unitId: number, additive: boolean): void {
     const units = this.units();
-    const unit = hit === null ? undefined : units.get(hit);
-    if (!unit || unit.owner !== this.myId) return;
-    if (!event.shiftKey) this.selected.clear();
+    const unit = units.get(unitId);
+    if (!unit) return;
+    if (!additive) this.selected.clear();
+    else {
+      // Never mix an enemy you clicked on with your own units.
+      for (const id of this.selected) if (units.get(id)?.owner !== this.myId) this.selected.delete(id);
+    }
     this.selectedBuilding = null;
-    const view = { left: 0, top: 0, right: this.canvas.clientWidth, bottom: this.canvas.clientHeight };
+    this.selected.add(unitId);
+    const rect = this.canvas.getBoundingClientRect();
     for (const { id, x, y } of this.screenPositions()) {
       const other = units.get(id);
       if (!other || other.owner !== this.myId || other.kind !== unit.kind) continue;
-      const screen = this.camera.sceneToScreen(x, y);
-      if (screen.x >= view.left && screen.x <= view.right && screen.y >= view.top && screen.y <= view.bottom) {
-        this.selected.add(id);
-      }
+      const feet = this.camera.sceneToScreen(x, y);
+      if (feet.x < 0 || feet.y < 0 || feet.x > rect.width || feet.y > rect.height) continue;
+      // Hidden under part of the HUD.
+      if (document.elementFromPoint(rect.left + feet.x, rect.top + feet.y) !== this.canvas) continue;
+      this.selected.add(id);
     }
     this.version++;
   }
@@ -188,21 +244,42 @@ export class SelectionInput {
       this.groups.set(group, this.ownSelected());
       return;
     }
-
     const units = this.units();
+    if (event.shiftKey) {
+      // Add the selection to the group.
+      const ids = new Set((this.groups.get(group) ?? []).filter((id) => units.has(id)));
+      for (const id of this.ownSelected()) ids.add(id);
+      this.groups.set(group, [...ids]);
+      return;
+    }
+
     const ids = (this.groups.get(group) ?? []).filter((id) => units.has(id));
     if (ids.length === 0) return;
     this.selectedBuilding = null;
     const now = performance.now();
-    if (this.lastGroupKey.group === group && now - this.lastGroupKey.time < DOUBLE_TAP_MS) {
+    if (event.altKey || (this.lastGroupKey.group === group && now - this.lastGroupKey.time < DOUBLE_TAP_MS)) {
       this.handlers.focus(ids);
     }
     this.lastGroupKey = { group, time: now };
-    if (event.shiftKey) for (const id of ids) this.selected.add(id);
-    else {
-      this.selected.clear();
-      for (const id of ids) this.selected.add(id);
-    }
+    this.selected.clear();
+    for (const id of ids) this.selected.add(id);
+    this.version++;
+  }
+
+  /** Selects these units (adding them to the selection if additive), dropping any building. */
+  selectUnits(unitIds: number[], additive: boolean): void {
+    const units = this.units();
+    if (!additive) this.selected.clear();
+    else for (const id of this.selected) if (units.get(id)?.owner !== this.myId) this.selected.delete(id);
+    for (const id of unitIds) this.selected.add(id);
+    this.selectedBuilding = null;
+    this.version++;
+  }
+
+  /** Selects one building. */
+  selectBuilding(buildingId: number): void {
+    this.selected.clear();
+    this.selectedBuilding = buildingId;
     this.version++;
   }
 
@@ -240,10 +317,10 @@ export class SelectionInput {
     const bottom = Math.max(a.y, b.y);
     const units = this.units();
     const inside: number[] = [];
-    for (const { id, x, y } of this.screenPositions()) {
-      if (units.get(id)?.owner !== this.myId) continue;
-      const screen = this.camera.sceneToScreen(x, y + UNIT_HIT_OFFSET_Y);
-      if (screen.x >= left && screen.x <= right && screen.y >= top && screen.y <= bottom) inside.push(id);
+    // A unit counts if the drag box touches any part of its body.
+    for (const box of this.screenBoxes()) {
+      if (units.get(box.id)?.owner !== this.myId) continue;
+      if (box.right >= left && box.left <= right && box.bottom >= top && box.top <= bottom) inside.push(box.id);
     }
     this.selectedBuilding = null;
     if (!additive) this.selected.clear();
@@ -258,25 +335,55 @@ export class SelectionInput {
   /**
    * The unit under a screen point, or null. Clicking to select prefers your
    * own units; right-clicking an order prefers others (enemies, animals).
+   * A click anywhere on a unit's body counts, and a near miss still picks the
+   * closest unit if nothing was hit directly. nearMiss: how far off (pixels)
+   * still counts.
    */
-  unitAt(point: { x: number; y: number }, preferOwn = true): number | null {
+  unitAt(point: { x: number; y: number }, preferOwn = true, nearMiss = NEAR_MISS): number | null {
     const units = this.units();
-    const radius = UNIT_HIT_RADIUS * Math.max(this.camera.zoom, 0.6);
     let best: number | null = null;
     let bestScore = Infinity;
-    for (const { id, x, y } of this.screenPositions()) {
-      const screen = this.camera.sceneToScreen(x, y + UNIT_HIT_OFFSET_Y);
-      const distance = Math.hypot(screen.x - point.x, screen.y - point.y);
-      if (distance > radius) continue;
-      // Your own units win ties with enemies standing in the same spot.
-      const own = units.get(id)?.owner === this.myId;
-      const score = distance + (own === preferOwn ? 0 : radius);
+    for (const box of this.screenBoxes()) {
+      // How far outside the box the point is (0 when inside it).
+      const outX = Math.max(box.left - point.x, 0, point.x - box.right);
+      const outY = Math.max(box.top - point.y, 0, point.y - box.bottom);
+      const miss = Math.hypot(outX, outY);
+      if (miss > nearMiss) continue;
+      // Direct hits beat near misses; among those, the body center closest to the
+      // click wins, and your own units win ties with others in the same spot.
+      const own = units.get(box.id)?.owner === this.myId;
+      const center = Math.hypot((point.x - box.cx) * 1.5, point.y - box.cy);
+      const score = miss * 1000 + center + (own === preferOwn ? 0 : 40);
       if (score < bestScore) {
         bestScore = score;
-        best = id;
+        best = box.id;
       }
     }
     return best;
+  }
+
+  /** Every drawn unit's clickable box, in screen pixels. */
+  private screenBoxes(): ScreenBox[] {
+    const zoom = this.camera.zoom;
+    const boxes: ScreenBox[] = [];
+    for (const unit of this.screenPositions()) {
+      const feet = this.camera.sceneToScreen(unit.x, unit.y);
+      const halfWidth = Math.max(MIN_HIT_HALF_WIDTH, unit.halfWidth * zoom);
+      const height = Math.max(MIN_HIT_HEIGHT, unit.top * zoom);
+      // A few pixels below the feet too, so a click on the shadow counts.
+      const bottom = feet.y + Math.max(3, 4 * zoom);
+      const top = feet.y - height;
+      boxes.push({
+        id: unit.id,
+        left: feet.x - halfWidth,
+        right: feet.x + halfWidth,
+        top,
+        bottom,
+        cx: feet.x,
+        cy: (top + bottom) / 2,
+      });
+    }
+    return boxes;
   }
 
   private cancelDrag(): void {

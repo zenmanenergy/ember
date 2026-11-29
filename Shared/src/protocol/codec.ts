@@ -128,6 +128,7 @@ function writeBuilding(w: Writer, b: BuildingSnapshot): void {
   w.int(b.y);
   w.uint(b.built);
   w.uint(b.hp);
+  w.uint(b.maxHp);
   let flags = 0;
   if (b.queue) flags |= BUILDING_QUEUE;
   if (b.train !== undefined) flags |= BUILDING_TRAIN;
@@ -155,6 +156,7 @@ function readBuilding(r: Reader): BuildingSnapshot {
     y: r.int(),
     built: r.uint(),
     hp: r.uint(),
+    maxHp: r.uint(),
   };
   const flags = r.byte();
   if (flags & BUILDING_QUEUE) {
@@ -316,7 +318,7 @@ export class SnapshotDecoder {
       s.nodes.push([nodeId, r.uint()]);
     }
 
-    if (r.byte() === 1) s.me = [r.uint(), r.uint(), r.uint(), r.uint(), r.uint()];
+    if (r.byte() === 1) s.me = [r.uint(), r.uint(), r.uint(), r.uint(), r.uint(), r.uint(), r.uint()];
 
     const shotCount = r.uint();
     for (let i = 0; i < shotCount; i++) s.shots.push([r.int(), r.int(), r.uint(), r.uint(), r.uint()]);

@@ -289,7 +289,7 @@ describe('economy', () => {
     const tree = nearestNode(world, 'tree', hearth.x + 1, hearth.y + 1);
     applyCommand(world, 1, { type: 'rally', buildingIds: [hearth.id], x: tree.x + 0.5, y: tree.y + 0.5, targetId: tree.id });
     applyCommand(world, 1, { type: 'train', buildingId: hearth.id, kind: unitKind('villager') });
-    run(world, seconds(13));
+    run(world, seconds(16));
     const trained = [...world.units.values()].at(-1)!;
     expect(trained.task?.type).toBe('gather');
   });

@@ -1,13 +1,21 @@
 // The simulation state for one match, and how a new match is set up.
 
+import { objectBlocks } from '../map/types';
 import type { GameMap, MapObjectKind } from '../map/types';
 import { PassGrid } from '../path/grid';
 import { Pathfinder } from '../path/pathfinder';
 import { HEARTH, buildingKind, buildingType } from '../data/buildings/index';
 import { STARTING_UNITS, unitKind, unitType } from '../data/units/index';
+import type { UnitType } from '../data/units/index';
+import type { ProjectileKind } from '../data/units/types';
+import type { BuildingType } from '../data/buildings/index';
+import { PlayerResearch } from '../data/effective';
+import type { Cost } from '../data/resources';
 import { RESOURCE_NODES, STARTING_RESOURCES } from '../data/resources';
 import type { ResourceType, Resources } from '../data/resources';
 import { SpatialHash } from './spatial-hash';
+import { emptyTally } from './stats';
+import type { PlayerTally } from './stats';
 
 /** Facing, in screen directions: 0 s, 1 se, 2 e, 3 ne, 4 n, 5 nw, 6 w, 7 sw. */
 export type Direction = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -71,7 +79,11 @@ export interface Unit {
    */
   pathTail: number[] | null;
   repaths: number;
+  /** Ticks since the unit last made real progress along its path. */
   stuckTicks: number;
+  /** Path index and distance to that waypoint when stuckTicks last reset (-1: reset on the next tick). */
+  stuckIndex: number;
+  stuckDistance: number;
   /** Group id of the last move this unit finished, used for group arrival. */
   arrivedGroup: number;
   /** Position at the start of the tick, to measure actual movement. */
@@ -110,11 +122,46 @@ export interface Unit {
   /** War cry: extra damage (0.4 = +40%) until this tick. */
   buffUntil: number;
   buffBonus: number;
+  /** Shield wall: armor added against every damage type until this tick. */
+  armorUntil: number;
+  armorBonus: number;
+  /** Plague: loses plagueDps health a second until this tick, counted as damage by plagueOwner. */
+  plagueUntil: number;
+  plagueDps: number;
+  plagueOwner: number;
   /** Healers: ticks until the next heal. */
   healCooldown: number;
+  /** Transports: the land units on board (taken out of world.units while aboard). */
+  cargo: Unit[];
+  /** Land units: the transport this unit is walking to board (0 = none). */
+  boardingId: number;
+  /** Transports: where to put the cargo ashore (null = not unloading). */
+  unloadAt: { x: number; y: number } | null;
+  /** Planes: where the plane is in its sortie (see sim/air.ts). Null for everything else. */
+  air: AirState | null;
 }
 
-export type EffectKind = 'lightning' | 'warcry' | 'heal' | 'era';
+/** A plane's sortie: parked at its Airport, out on a sortie, or flying home. */
+export interface AirState {
+  mode: 'parked' | 'sortie' | 'returning';
+  /** The Airport it belongs to and lands at (0 = none left). */
+  homeId: number;
+  /** Ticks of fuel left. */
+  fuel: number;
+  /** Attacks left this sortie (-1 = unlimited). */
+  ammo: number;
+  /** Ticks until it is refuelled and rearmed after landing. */
+  rearm: number;
+  /** Where the sortie is headed: it circles here when it has nothing to attack. */
+  goalX: number;
+  goalY: number;
+  /** A sortie ordered while it was still rearming: it takes off as soon as it is ready. */
+  queued: boolean;
+  /** Where it is on its circle over the goal (radians). */
+  angle: number;
+}
+
+export type EffectKind = 'lightning' | 'warcry' | 'heal' | 'era' | 'convert' | 'shield' | 'plague' | 'rally' | 'splash' | 'battle_cry';
 
 /** Owner id of wild animals. Never a player id. */
 export const NATURE = 0;
@@ -130,24 +177,35 @@ export interface Projectile {
   damage: number;
   buildingDamage: number;
   speed: number;
+  /** Siege: other enemies within this many tiles of the target take half damage too (0 = none). */
+  splash: number;
+  /** Unit kind that threw it, for working out splash damage (-1 for towers). */
+  kind: number;
+  /** Battleships: where the shot lands. A target that has moved away from here is missed. */
+  aimX?: number;
+  aimY?: number;
 }
 
 /** Things that happened this tick that clients get told about (if they can see them). */
 export interface TickEvents {
   /** Projectiles thrown: from, target id, flight time in ticks. */
-  shots: Array<{ x: number; y: number; targetId: number; ticks: number; projectile: 'rock' | 'arrow' | 'spear' }>;
+  shots: Array<{ x: number; y: number; targetId: number; ticks: number; projectile: ProjectileKind }>;
   /** Units killed (not animals that became carcasses). */
   deaths: number[];
   /** Players defeated this tick. */
   defeated: number[];
   /** Players that reached a new era this tick. */
   eras: number[];
+  /** Players that finished research this tick (everyone is told: research is public). */
+  research: number[];
+  /** Something about wonders changed this tick (one finished or fell): the server resends the wonder timers. */
+  wonders: boolean;
   /** Things to show: lightning strikes, war cries, heals, era celebrations. */
   effects: Array<{ kind: EffectKind; x: number; y: number }>;
 }
 
 export function emptyEvents(): TickEvents {
-  return { shots: [], deaths: [], defeated: [], eras: [], effects: [] };
+  return { shots: [], deaths: [], defeated: [], eras: [], research: [], wonders: false, effects: [] };
 }
 
 /** A gatherable map object. Its id is its index in map.objects plus 1. */
@@ -175,10 +233,20 @@ export interface Building {
   complete: boolean;
   /** Damage taken. Health is the type's hp (scaled by construction progress) minus this. */
   damage: number;
-  /** Unit kinds waiting to be trained; the first is in progress. */
+  /**
+   * What is waiting here, the first in progress: unit kinds, research
+   * (RESEARCH_QUEUE_BASE + tech index) and this building's own upgrade
+   * (UPGRADE_QUEUE_BASE + building kind). See sim/research.ts.
+   */
   queue: number[];
-  /** Seconds of training done on queue[0]. */
+  /** What was paid for each queue entry, refunded in full on cancel. */
+  queuePaid: Cost[];
+  /** Seconds of work done on queue[0]. */
   trainProgress: number;
+  /** Full health, with the owner's research and wonders (see refreshBuilding). */
+  maxHp: number;
+  /** Tick the building was finished (-1 while under construction). Wonders count from here. */
+  completedTick: number;
   /** Where new units go: a point, plus a resource node id to gather from (0 = none). */
   rally: { x: number; y: number; targetId: number } | null;
   /** Seconds of work on advancing to the next era, or -1 when not advancing. Training waits meanwhile. */
@@ -204,6 +272,10 @@ export interface SimPlayer {
   defeated: boolean;
   /** Current era number (1 = Prehistoric). */
   era: number;
+  /** Research done, and the unit and building stats it gives. */
+  research: PlayerResearch;
+  /** Totals for the end-of-match stats (see stats.ts). */
+  tally: PlayerTally;
 }
 
 export interface World {
@@ -211,6 +283,12 @@ export interface World {
   map: GameMap;
   grid: PassGrid;
   pathfinder: Pathfinder;
+  /** Ships move on this grid instead: open on deep and shallow water. */
+  water: PassGrid;
+  waterPathfinder: Pathfinder;
+  /** Barbarians move on this one: the land grid, but with forests open. */
+  forest: PassGrid;
+  forestPathfinder: Pathfinder;
   /** Units by id. Map iteration is insertion order, which is id order, so systems are deterministic. */
   units: Map<number, Unit>;
   /** Resource nodes still on the map, by id. */
@@ -232,6 +310,10 @@ export interface World {
   spatial: SpatialHash;
   /** Per player id: 1 where that player can currently see the tile. */
   visibility: Map<number, Uint8Array>;
+  /** Per player id: the powers of the finished wonders they have standing (see wonder-system.ts). */
+  wonderPowers: Map<number, Set<string>>;
+  /** Player id and tick their wonder victory comes, for each player holding a wonder (oldest wonder counts). */
+  wonderVictory: Map<number, number>;
 }
 
 export interface WorldPlayerSetup {
@@ -241,11 +323,17 @@ export interface WorldPlayerSetup {
 
 export function createWorld(map: GameMap, setups: WorldPlayerSetup[]): World {
   const grid = PassGrid.fromMap(map);
+  const water = PassGrid.waterFromMap(map);
+  const forest = PassGrid.fromMap(map, true);
   const world: World = {
     tick: 0,
     map,
     grid,
     pathfinder: new Pathfinder(grid),
+    water,
+    waterPathfinder: new Pathfinder(water),
+    forest,
+    forestPathfinder: new Pathfinder(forest),
     units: new Map(),
     nodes: new Map(),
     nodeAmounts: new Float32Array(map.objects.length),
@@ -260,6 +348,8 @@ export function createWorld(map: GameMap, setups: WorldPlayerSetup[]): World {
     pathBudgetUsed: 0,
     spatial: new SpatialHash(map.size),
     visibility: new Map(),
+    wonderPowers: new Map(),
+    wonderVictory: new Map(),
   };
 
   map.objects.forEach((object, index) => {
@@ -292,6 +382,8 @@ export function createWorld(map: GameMap, setups: WorldPlayerSetup[]): World {
       explored: new Uint8Array(map.size * map.size),
       defeated: false,
       era: 1,
+      research: new PlayerResearch(),
+      tally: emptyTally(),
     });
     world.visibility.set(setup.id, new Uint8Array(map.size * map.size));
     const hearth = addBuilding(world, setup.id, buildingKind('hearth'), start.x - half, start.y - half);
@@ -311,6 +403,44 @@ export function playerById(world: World, id: number): SimPlayer | undefined {
   return world.players.find((player) => player.id === id);
 }
 
+/** A unit kind's stats for this owner, with their research (wild animals: the plain stats). */
+export function statsFor(world: World, owner: number, kind: number): UnitType {
+  const player = owner === NATURE ? undefined : playerById(world, owner);
+  return player ? player.research.unit(kind) : unitType(kind);
+}
+
+/** A unit's stats, with its owner's research. */
+export function statsOf(world: World, unit: Unit): UnitType {
+  return statsFor(world, unit.owner, unit.kind);
+}
+
+/** A building kind's stats for this owner, with their research. */
+export function buildingStatsFor(world: World, owner: number, kind: number): BuildingType {
+  const player = playerById(world, owner);
+  return player ? player.research.building(kind) : buildingType(kind);
+}
+
+/** Players with a finished wonder of this power standing. Set by the wonder system once a second. */
+export function hasWonder(world: World, owner: number, power: string): boolean {
+  return world.wonderPowers.get(owner)?.has(power) ?? false;
+}
+
+/** Works out a building's full health again, keeping its damage (research or a wonder changed it). */
+export function refreshBuilding(world: World, building: Building): void {
+  const type = buildingStatsFor(world, building.owner, building.kind);
+  const walls = type.wall || type.gate || type.attack !== undefined;
+  building.maxHp = type.hp * (walls && hasWonder(world, building.owner, 'strong_walls') ? 2 : 1);
+}
+
+/** Works out a unit's speed, sight and health again after its owner's research changed (keeping its share of health). */
+export function refreshUnit(world: World, unit: Unit, before: UnitType): void {
+  const after = statsOf(world, unit);
+  if (after.hp !== before.hp) unit.hp = (unit.hp / before.hp) * after.hp;
+  unit.radius = after.radius;
+  unit.speed = after.speed;
+  unit.sight = after.sight;
+}
+
 /** Adds a building (as a construction site) and blocks its footprint. Placement rules are checked by the caller. */
 export function addBuilding(world: World, owner: number, kind: number, x: number, y: number): Building {
   const type = buildingType(kind);
@@ -325,16 +455,28 @@ export function addBuilding(world: World, owner: number, kind: number, x: number
     complete: false,
     damage: 0,
     queue: [],
+    queuePaid: [],
     trainProgress: 0,
+    maxHp: type.hp,
+    completedTick: -1,
     rally: null,
     advance: -1,
     attackCooldown: 0,
     targetId: 0,
   };
   for (let ty = y; ty < y + type.size; ty++) {
-    for (let tx = x; tx < x + type.size; tx++) world.grid.setBlocked(tx, ty, true);
+    for (let tx = x; tx < x + type.size; tx++) {
+      if (type.gate) {
+        world.grid.setGate(tx, ty, owner);
+        world.forest.setGate(tx, ty, owner);
+      } else {
+        world.grid.setBlocked(tx, ty, true);
+        world.forest.setBlocked(tx, ty, true);
+      }
+    }
   }
   world.buildings.set(building.id, building);
+  refreshBuilding(world, building);
   return building;
 }
 
@@ -342,31 +484,38 @@ export function addBuilding(world: World, owner: number, kind: number, x: number
 export function buildingHp(building: Building): number {
   const type = buildingType(building.kind);
   const built = building.complete ? 1 : Math.max(0.1, building.progress / type.buildTime);
-  return type.hp * built - building.damage;
+  return building.maxHp * built - building.damage;
 }
 
 /** Removes a building and frees its footprint. Its training queue is lost. */
 export function removeBuilding(world: World, building: Building): void {
   world.buildings.delete(building.id);
   for (let ty = building.y; ty < building.y + building.size; ty++) {
-    for (let tx = building.x; tx < building.x + building.size; tx++) world.grid.setBlocked(tx, ty, false);
+    for (let tx = building.x; tx < building.x + building.size; tx++) {
+      world.grid.setBlocked(tx, ty, false);
+      world.forest.setBlocked(tx, ty, false);
+    }
   }
 }
 
-export function finishBuilding(building: Building): void {
+export function finishBuilding(building: Building, tick = 0): void {
   building.progress = buildingType(building.kind).buildTime;
   building.complete = true;
+  building.completedTick = tick;
 }
 
 /** Removes a used-up node and frees its tile. */
 export function removeNode(world: World, node: ResourceNode): void {
   world.nodes.delete(node.id);
   world.nodeAmounts[node.id - 1] = 0;
-  world.grid.setBlocked(node.x, node.y, false);
+  if (objectBlocks(node.kind)) {
+    world.grid.setBlocked(node.x, node.y, false);
+    world.forest.setBlocked(node.x, node.y, false);
+  }
 }
 
 export function spawnUnit(world: World, owner: number, kind: number, x: number, y: number): Unit {
-  const type = unitType(kind);
+  const type = statsFor(world, owner, kind);
   const unit: Unit = {
     id: world.nextEntityId++,
     owner,
@@ -386,6 +535,8 @@ export function spawnUnit(world: World, owner: number, kind: number, x: number, 
     pathTail: null,
     repaths: 0,
     stuckTicks: 0,
+    stuckIndex: -1,
+    stuckDistance: 0,
     arrivedGroup: 0,
     prevX: x,
     prevY: y,
@@ -408,7 +559,16 @@ export function spawnUnit(world: World, owner: number, kind: number, x: number, 
     cast: null,
     buffUntil: 0,
     buffBonus: 0,
+    armorUntil: 0,
+    armorBonus: 0,
+    plagueUntil: 0,
+    plagueDps: 0,
+    plagueOwner: 0,
     healCooldown: 0,
+    cargo: [],
+    boardingId: 0,
+    unloadAt: null,
+    air: null,
   };
   world.units.set(unit.id, unit);
   return unit;

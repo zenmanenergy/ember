@@ -12,7 +12,7 @@ import { Rng } from '../util/rng';
 import { fractalNoise } from './noise';
 import { MAP_SIZES, isCanonical, layoutForPlayers, orbit, transformsFor } from './symmetry';
 import type { TileTransform } from './symmetry';
-import { Terrain, isWalkable } from './types';
+import { Terrain, isWalkable, objectBlocks } from './types';
 import type { GameMap, MapLayout, MapObject, MapObjectKind, MapSettings, StartLocation } from './types';
 
 /** Tiles around each Hearth that are always open grass. */
@@ -30,8 +30,8 @@ const START_FRACTIONS: Record<MapLayout, [number, number]> = {
 
 /** Terrain mix, as fractions of all tiles. */
 const TERRAIN_MIX = {
-  deepWater: 0.06,
-  shallowWater: 0.04,
+  deepWater: 0.03,
+  shallowWater: 0.03,
   sand: 0.03,
   rocky: 0.05,
   forest: 0.25,
@@ -43,7 +43,15 @@ const OBJECT_KIND_CODES: Record<MapObjectKind, number> = {
   berries: 2,
   stone: 3,
   deer: 4,
+  gold: 5,
+  iron: 6,
+  fish: 7,
 };
+
+/** Radius of the lake in the middle of every map, as a fraction of the map size. */
+const LAKE_RADIUS = 0.13;
+/** Chance of a fish shoal on each deep water tile. */
+const FISH_CHANCE = 0.07;
 
 export function createMapSettings(seed: number, playerCount: number): MapSettings {
   const layout = layoutForPlayers(playerCount);
@@ -172,7 +180,36 @@ function generateTerrain(
     else terrain = Terrain.Grass;
     tiles[i] = terrain;
   }
+  carveLake(tiles, size, elevation);
   return tiles;
+}
+
+/**
+ * A lake in the middle of the map, so every match has open water for docks
+ * and ships. Distance from the center is the same under every symmetry
+ * transform and the elevation field is symmetric, so the lake is too; the
+ * elevation roughens its shore.
+ */
+function carveLake(tiles: Uint8Array, size: number, elevation: Float64Array): void {
+  let low = Infinity;
+  let high = -Infinity;
+  for (const e of elevation) {
+    low = Math.min(low, e);
+    high = Math.max(high, e);
+  }
+  const span = high - low || 1;
+  const center = (size - 1) / 2;
+  const radius = size * LAKE_RADIUS;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      const e = ((elevation[i] ?? 0) - low) / span;
+      const r = Math.sqrt((x - center) ** 2 + (y - center) ** 2) / radius + (e - 0.5) * 0.35;
+      if (r < 0.8) tiles[i] = Terrain.DeepWater;
+      else if (r < 0.95) tiles[i] = Terrain.ShallowWater;
+      else if (r < 1.1 && tiles[i] !== Terrain.DeepWater && tiles[i] !== Terrain.ShallowWater) tiles[i] = Terrain.Sand;
+    }
+  }
 }
 
 function distanceSquared(ax: number, ay: number, bx: number, by: number): number {
@@ -244,10 +281,10 @@ class ObjectGrid {
     }
   }
 
-  /** Units can't pass through trees, stone or berry bushes. Deer spawns don't block. */
+  /** Units can't pass through trees, stone, mines or berry bushes. Deer spawns and fish don't block. */
   blocks(index: number): boolean {
     const kind = this.cells.get(index);
-    return kind !== undefined && kind !== 'deer';
+    return kind !== undefined && objectBlocks(kind);
   }
 
   toList(): MapObject[] {
@@ -295,6 +332,8 @@ function placeStartKit(objects: ObjectGrid, starts: StartLocation[], size: numbe
   }
   cluster(1, 5, [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 1], [2, 0]], 'berries');
   cluster(2, -5, [[0, 0], [1, 0], [0, 1]], 'stone');
+  cluster(-3, 7, [[0, 0], [1, 0], [0, 1]], 'gold');
+  cluster(10, -7, [[0, 0], [1, 0], [0, 1]], 'iron');
   cluster(8, 3, [[0, 0], [2, 1], [-1, 2], [1, -2]], 'deer');
 }
 
@@ -329,12 +368,19 @@ function placeNeutralObjects(
       if (terrain === Terrain.ForestFloor) {
         if (rng.chance(0.55)) objects.placeOrbit(x, y, 'tree', false);
       } else if (terrain === Terrain.Rocky) {
-        if (rng.chance(0.3)) objects.placeOrbit(x, y, 'stone', false);
+        const roll = rng.next();
+        if (roll < 0.2) objects.placeOrbit(x, y, 'stone', false);
+        else if (roll < 0.26) objects.placeOrbit(x, y, 'gold', false);
+        else if (roll < 0.32) objects.placeOrbit(x, y, 'iron', false);
       } else if (terrain === Terrain.Grass || terrain === Terrain.Dirt) {
         const roll = rng.next();
         if (roll < 0.0025) placeCluster(x, y, rng.int(3, 5), 'berries');
         else if (roll < 0.0045) placeCluster(x, y, 3, 'deer');
         else if (roll < 0.006) placeCluster(x, y, 3, 'stone');
+        else if (roll < 0.007) placeCluster(x, y, 3, 'gold');
+        else if (roll < 0.008) placeCluster(x, y, 3, 'iron');
+      } else if (terrain === Terrain.DeepWater) {
+        if (rng.chance(FISH_CHANCE)) objects.placeOrbit(x, y, 'fish', false);
       }
     }
   }

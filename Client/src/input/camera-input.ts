@@ -1,15 +1,26 @@
 // Camera controls:
-//   arrow keys           pan (letters are kept free for commands)
-//   mouse at screen edge pan
+//   mouse at screen edge pan (best in full screen, where the mouse can't slide off the window)
+//   arrow keys           pan
 //   middle mouse drag    pan
 //   mouse wheel          zoom toward the cursor
-//   Space                jump back to your Hearth
+//   [ and ]              zoom out and in (as in Empire Earth)
+// Jumping around (Space, H, Tab...) is in game-keys.ts.
 
+import { isFullScreen } from './full-screen';
 import type { Camera } from '../render/camera';
 
 const KEY_PAN_SPEED = 900; // screen pixels per second
 const EDGE_PAN_SPEED = 900;
-const EDGE_MARGIN = 12; // pixels from the window edge
+/**
+ * How close to the window edge (pixels) the mouse starts panning. In full
+ * screen the mouse stops at the very edge, so a thin strip is enough and
+ * keeps buttons near the edge clickable; in a window it slides off easily,
+ * so the strip is wider.
+ */
+const EDGE_MARGIN_WINDOW = 12;
+const EDGE_MARGIN_FULL_SCREEN = 4;
+/** Zoom per press of [ or ]. */
+const KEY_ZOOM_STEP = 1.25;
 const WHEEL_ZOOM_STEP = 0.0015;
 
 const PAN_KEYS: Record<string, [number, number]> = {
@@ -23,6 +34,9 @@ export class CameraInput {
   /** Mouse position in canvas pixels, or null when outside the window. */
   mouse: { x: number; y: number } | null = null;
 
+  /** Set whenever the player moves the camera by hand (so following a unit stops). */
+  movedByHand = false;
+
   private readonly keysDown = new Set<string>();
   private dragging = false;
   private readonly abort = new AbortController();
@@ -30,7 +44,6 @@ export class CameraInput {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly camera: Camera,
-    private readonly goHome: () => void,
   ) {
     const options = { signal: this.abort.signal };
 
@@ -42,8 +55,9 @@ export class CameraInput {
           this.keysDown.add(event.code);
           event.preventDefault();
         }
-        if (event.code === 'Space') {
-          this.goHome();
+        if ((event.code === 'BracketLeft' || event.code === 'BracketRight') && !event.ctrlKey && !event.altKey) {
+          const factor = event.code === 'BracketRight' ? KEY_ZOOM_STEP : 1 / KEY_ZOOM_STEP;
+          this.camera.zoomAt(factor, this.canvas.clientWidth / 2, this.canvas.clientHeight / 2);
           event.preventDefault();
         }
       },
@@ -78,7 +92,10 @@ export class CameraInput {
       (event) => {
         const rect = canvas.getBoundingClientRect();
         this.mouse = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-        if (this.dragging) this.camera.pan(-event.movementX, -event.movementY);
+        if (this.dragging) {
+          this.camera.pan(-event.movementX, -event.movementY);
+          this.movedByHand = true;
+        }
       },
       options,
     );
@@ -109,19 +126,24 @@ export class CameraInput {
     }
     if (dx !== 0 || dy !== 0) {
       this.camera.pan(dx * KEY_PAN_SPEED * dt, dy * KEY_PAN_SPEED * dt);
+      this.movedByHand = true;
     }
 
     if (this.mouse && !this.dragging && document.hasFocus()) {
       const { x, y } = this.mouse;
       const width = this.canvas.clientWidth;
       const height = this.canvas.clientHeight;
+      const margin = isFullScreen() ? EDGE_MARGIN_FULL_SCREEN : EDGE_MARGIN_WINDOW;
       let ex = 0;
       let ey = 0;
-      if (x <= EDGE_MARGIN) ex = -1;
-      else if (x >= width - EDGE_MARGIN) ex = 1;
-      if (y <= EDGE_MARGIN) ey = -1;
-      else if (y >= height - EDGE_MARGIN) ey = 1;
-      if (ex !== 0 || ey !== 0) this.camera.pan(ex * EDGE_PAN_SPEED * dt, ey * EDGE_PAN_SPEED * dt);
+      if (x < margin) ex = -1;
+      else if (x >= width - margin) ex = 1;
+      if (y < margin) ey = -1;
+      else if (y >= height - margin) ey = 1;
+      if (ex !== 0 || ey !== 0) {
+        this.camera.pan(ex * EDGE_PAN_SPEED * dt, ey * EDGE_PAN_SPEED * dt);
+        this.movedByHand = true;
+      }
     }
   }
 

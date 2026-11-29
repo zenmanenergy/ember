@@ -84,7 +84,7 @@ Client and Server both import from Shared. Shared never imports from Client or S
   1. Apply queued commands (validated)
   2. AI players decide (after the previous tick, reading only what their side can see); their commands are applied here with everyone else's
   3. Population count
-  4. Tasks: gathering, drop-off and construction
+  4. Tasks: gathering, drop-off and construction; then transports (boarding and unloading)
   5. Pathing (queued searches within the budget)
   6. Movement (path following)
   7. Collisions (separation, walls)
@@ -147,13 +147,18 @@ Client and Server both import from Shared. Shared never imports from Client or S
 ## 6. Pathfinding and movement
 
 - The map has a passability grid (one cell per tile, or finer later if needed). Buildings and resources mark cells blocked when placed and unblock them when removed.
+- Ships use a second grid, open only on deep and shallow water, with its own pathfinder (World.water and World.waterPathfinder; gridOf and pathfinderOf pick the right one for a unit). A group with both ships and land units is split into two moves. Fish shoals don't block anything.
 - Long paths: 8-direction A* on the grid, then string pulling (drop every waypoint the unit can see past, checked with its radius). Units walk straight lines at any angle; this gives the same result as Theta* for less work.
 - Regions: a flood fill labels each connected open area. A goal in a different region (an island, the middle of a forest) is moved to the nearest reachable cell first, so impossible searches never run.
 - Search limits count expanded nodes, never milliseconds, so the result is the same on every machine (determinism).
 - Local movement: steering per tick (follow path, separation from nearby units, moving units push idle ones, arrive and stop as a group).
+- Keep right: a moving unit that bumps into someone ahead of it also steps to the right of its heading, so two units meeting head-on slide past each other and a unit walking into a crowd works around it. Not on the last tile before the goal, where it would only circle the spot.
+- A path corner counts as reached within 0.6 tiles if the unit can walk straight to the next one, so several units using the same corner don't shove each other around it forever.
+- A plain move (no task) that is nearly there and bumps into someone standing on its spot, or sent to the same spot, stops there. Tasks (gather, build) handle a taken spot themselves.
+- Pockets: one to four open tiles walled in except for a diagonal gap between two blocked tiles. Paths never cut corners, so nothing can walk in or out. Collisions never push a unit into a different connected area than the tile it was on, and a unit found in a pocket (spawned there, or sealed in by a new building) hops across the gap to the open ground next to it.
 - Group moves: the unit nearest the group's center gets a full path; the others join that path with a short local search, and each gets its own formation slot at the destination.
 - Path requests are budgeted (PATH_BUDGET_PER_TICK expanded nodes per tick), with the rest queued. This keeps big army orders from spiking a tick.
-- Stuck units (barely moving for 1.5 s) repath, at most 3 times, then give up and stop.
+- Stuck units (getting less than a quarter of their walking distance closer to the next waypoint in 1.5 s, which also catches jiggling in place in a crowd) repath, at most 3 times, then give up and stop.
 - A spatial hash (bucket grid) is used for all "what's near me" queries. No looping over all entities to find neighbors.
 
 ---
@@ -166,7 +171,7 @@ Client and Server both import from Shared. Shared never imports from Client or S
   - 4 players: 90° rotational symmetry.
   - 8 players: full square symmetry (4 rotations × mirror). Generate one 1/8 wedge of the square, then rotate and mirror it to fill the map.
   - Odd player counts (3, 5, 6, 7): use the next symmetric layout up and leave slots empty, so every player still gets an identical start.
-- Each start area must contain the same guaranteed kit: berry bushes, a deer herd, a tree line, a stone outcrop, all at the same distances from the starting Hearth.
+- Each start area must contain the same guaranteed kit: berry bushes, a deer herd, a tree line, a stone outcrop, all at the same distances from the starting Town Center.
 - Map size scales with player count (constants per count).
 - Flat terrain for the first version. Elevation and cliffs come later.
 
@@ -178,6 +183,53 @@ Client and Server both import from Shared. Shared never imports from Client or S
 - Each entry has an id (snake_case, stable forever, used in network messages and save files), a display name, stats, costs, era, and sprite key.
 - Stats are validated at server start (no negative costs, every sprite key exists in the asset manifest, every prerequisite exists). Bad data stops the server with a clear error.
 - No magic numbers in systems. If a number affects gameplay, it lives in data or constants.
+
+### Damage types
+
+Fighting follows Empire Earth's system, using EE's own numbers:
+
+- Every attack has a damage type: shock (swung clubs, maces and swords, thrown rocks), pierce (thrusting spears and lances, javelins), arrow (bows, slings) or gun (firearms, cannon and planes, from the Renaissance). EE's "missile" armor counts as pierce.
+- Every unit has a class (infantry, spear, thrower, archer, scout, cavalry, lancer, horse_archer, elephant, siege, ship, galley, frigate, battleship, villager, priest, hero, animal, gunner, tank, aircraft, submarine) and a separate armor value against each damage type.
+- Units with an EE counterpart use EE's numbers with health × 0.5, damage and armor × 0.75, speed × 0.12, ranged range + 3 tiles and training time × 0.5. Cost and population are EE's.
+- EE's bonuses are per unit, not per class: a Phalanx does double damage to an Elephant Archer but nothing extra to a War Elephant. So every pair that EE's "Damage Dealt per Hit" tables cover (Stone through World War I) uses EE's own hit, through a per-unit multiplier in Shared/src/data/units/matchups.ts. A base unit hits exactly EE's damage × 0.75; research that adds damage or armor still counts.
+- Pairs EE never tables (units from ages apart, heroes, priests, scouts, ships) use the class bonuses on the attack (1.5 = +50%).
+- Damage per hit = damage × multiplier × war cry bonus − the target's armor for that damage type − any Shield Wall armor, and at least 1. Multipliers apply before armor, as in EE.
+- Siege and Sampson are the exception: their damage against buildings is set for Ember's building health, and rams and Sampson only hit buildings, as in EE.
+
+The main counters this gives (from EE's tables):
+
+| Line | Beats | Beaten by |
+|---|---|---|
+| Spears and pikes (Spearman, Phalanx, Pikeman) | swords, horsemen, Elephant Archers | mounted archers, javelins |
+| Swords (Maceman, Short Sword, Long Sword) | foot archers, mounted archers | spears, Bronze Cavalry, Knights |
+| Foot archers (Slinger, Bowman, Composite Bow, Long Bow) | spears, War Elephants | swords, horsemen |
+| Javelins (Javelin, Pilum) | swords, War Elephants | horsemen, Bronze Cavalry |
+| Horsemen (Horseman, Cataphract) | archers, mounted archers, Vikings | spears |
+| Bronze Cavalry and Knight | swords, Barbarians, javelins | spears, archers |
+| Mounted archers (Chariot Archer, Cavalry Archer) | spears, javelins, War Elephants | swords, horsemen |
+| Barbarian | foot archers, mounted archers | Bronze Cavalry, Knights |
+| Viking | archers and javelins (almost immune to them) | swords, horsemen, catapults |
+| War Elephant | buildings, siege | archers, javelins, mounted archers |
+| Siege (rams, catapult, stone thrower, trebuchet, ballista) | buildings, massed units | horsemen and anything that reaches them |
+
+Ships have their own triangle (classes galley, frigate, battleship), as in EE:
+
+| Ship | Beats | Beaten by |
+|---|---|---|
+| Galley | battleships, land units, buildings | frigates |
+| Frigate | galleys | battleships |
+| Battleship | frigates, buildings (aimed at the ground, so it misses what moves) | galleys |
+
+Melee attacks (range 1.5 or less) only reach units on the same side of the shore. Ranged attacks reach across the shore.
+
+Planes (class aircraft) are different:
+
+- Only attacks marked hitsAir reach a plane in the air: Fighters, Fighter-Bombers, the Flak Halftrack, the AA Gun, the AA Cruiser and towers. Attacks marked airOnly hit nothing else.
+- A plane parked on its Airport can't be hit; it dies if the Airport does.
+- Planes fly sorties (Shared/src/sim/systems/air-system.ts): fuel runs down in the air, ammo (bombers) runs down per bomb, and they go home to land and rearm. Planes skip collision and the shore rule.
+- A pair whose EE hit is 0 (a Dreadnought against a Submarine) can't attack at all.
+
+The AI picks units with the same damage rules (Server/src/ai/counters.ts), so changing the data changes what it trains. To check the data against EE after a change, tools/ee-check/compare.ts (npx tsx tools/ee-check/compare.ts, or with "stats" for health, attack and armor) prints every pair that is more than 20% off EE × 0.75.
 
 ---
 

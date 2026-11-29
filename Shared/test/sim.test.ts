@@ -43,6 +43,15 @@ function assertValidPositions(world: World): void {
   }
 }
 
+/** Clears a 24 × 24 tile area of every obstacle and returns the tile at its center. */
+function clearArea(world: World, x: number, y: number): [number, number] {
+  for (let ty = y - 12; ty < y + 12; ty++) for (let tx = x - 12; tx < x + 12; tx++) world.grid.setBlocked(tx, ty, false);
+  for (const unit of [...world.units.values()]) {
+    if (Math.abs(unit.x - x) < 14 && Math.abs(unit.y - y) < 14) world.units.delete(unit.id);
+  }
+  return [x, y];
+}
+
 /** Center of the nearest tile to (x, y) with open ground all around it (5 × 5 tiles). */
 function openTileNear(world: World, x: number, y: number): [number, number] {
   const grid = world.grid;
@@ -137,6 +146,66 @@ describe('simulation', () => {
     applyCommand(world, 1, { type: 'move', unitIds: army.map((u) => u.id), x: target[0], y: target[1] });
     run(world, 20 * 120, assertValidPositions);
     for (const unit of army) expect(unit.order).toBe(null);
+  });
+
+  it('a unit standing in a pocket that only opens through a diagonal gap walks out of it', () => {
+    const world = twoPlayerWorld();
+    const [cx, cy] = clearArea(world, 40, 40);
+    // Open tile (cx, cy) with its four straight neighbors blocked: only the diagonal corners lead out.
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) world.grid.setBlocked(cx + dx, cy + dy, true);
+    const villager = spawnUnit(world, 1, unitKind('villager'), cx + 0.5, cy + 0.5);
+    applyCommand(world, 1, { type: 'move', unitIds: [villager.id], x: cx + 6.5, y: cy + 0.5 });
+    run(world, 20 * 10, assertValidPositions);
+    expect(villager.order).toBe(null);
+    expect(Math.hypot(villager.x - (cx + 6.5), villager.y - (cy + 0.5))).toBeLessThan(0.5);
+  });
+
+  it("a crowd can't shove units through a diagonal gap into a pocket", () => {
+    const world = twoPlayerWorld();
+    const [cx, cy] = clearArea(world, 40, 40);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) world.grid.setBlocked(cx + dx, cy + dy, true);
+    const outside = world.grid.region(cx + 3, cy + 3);
+    // A dozen villagers bunched on one spot right at the pocket's corner, pushing each other apart as they leave.
+    const crowd: Unit[] = [];
+    for (let i = 0; i < 12; i++) crowd.push(spawnUnit(world, 1, unitKind('villager'), cx + 1.1, cy + 1.1));
+    applyCommand(world, 1, { type: 'move', unitIds: crowd.map((u) => u.id), x: cx + 8, y: cy + 8 });
+    run(world, 20 * 15, (w) => {
+      for (const unit of crowd) expect(w.grid.region(Math.floor(unit.x), Math.floor(unit.y))).toBe(outside);
+    });
+  });
+
+  it('two units meeting head-on in a narrow passage get past each other', () => {
+    const world = twoPlayerWorld();
+    const [cx, cy] = clearArea(world, 40, 40);
+    // A passage two tiles wide and fourteen long.
+    for (let x = cx - 7; x <= cx + 7; x++) {
+      world.grid.setBlocked(x, cy - 2, true);
+      world.grid.setBlocked(x, cy + 1, true);
+    }
+    // Both walk the exact same line, in opposite directions.
+    const a = spawnUnit(world, 1, unitKind('villager'), cx - 6, cy);
+    const b = spawnUnit(world, 1, unitKind('villager'), cx + 6, cy);
+    applyCommand(world, 1, { type: 'move', unitIds: [a.id], x: cx + 6, y: cy });
+    applyCommand(world, 1, { type: 'move', unitIds: [b.id], x: cx - 6, y: cy });
+    run(world, 20 * 15, assertValidPositions);
+    expect(Math.hypot(a.x - (cx + 6), a.y - cy)).toBeLessThan(0.6);
+    expect(Math.hypot(b.x - (cx - 6), b.y - cy)).toBeLessThan(0.6);
+  });
+
+  it('villagers bunched up and sent along the same path all get there', () => {
+    const world = twoPlayerWorld();
+    const [cx, cy] = clearArea(world, 40, 40);
+    // A wall with a gap, so every path bends around the same corner.
+    for (let y = cy - 8; y <= cy + 3; y++) world.grid.setBlocked(cx, y, true);
+    const group: Unit[] = [];
+    for (let i = 0; i < 10; i++) group.push(spawnUnit(world, 1, unitKind('villager'), cx - 4 + (i % 3) * 0.3, cy - 2 + Math.floor(i / 3) * 0.3));
+    // Sent one at a time (as tasks do), so each has its own path through the same corner.
+    for (const unit of group) applyCommand(world, 1, { type: 'move', unitIds: [unit.id], x: cx + 4, y: cy - 2 });
+    run(world, 20 * 20, assertValidPositions);
+    for (const unit of group) {
+      expect(unit.order).toBe(null);
+      expect(Math.hypot(unit.x - (cx + 4), unit.y - (cy - 2))).toBeLessThan(2);
+    }
   });
 
   it('stop halts units', () => {

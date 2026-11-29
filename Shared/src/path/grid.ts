@@ -2,36 +2,73 @@
 // trees, stone, berry bushes and buildings.
 
 import type { GameMap } from '../map/types';
-import { Terrain } from '../map/types';
+import { Terrain, isSailable, objectBlocks } from '../map/types';
 import { HEARTH } from '../data/buildings/index';
+
+const DIAGONALS: ReadonlyArray<[number, number]> = [
+  [1, 1],
+  [-1, 1],
+  [1, -1],
+  [-1, -1],
+];
 
 /** How far apart the clearance check samples a straight line, in tiles. */
 const CLEARANCE_STEP = 0.2;
 
+/** Values in PassGrid.blocked. */
+const OPEN = 0;
+const BLOCKED = 1;
+/** A gate: blocked for everyone but its owner (see PassGrid.mover). */
+const GATE = 2;
+
 export class PassGrid {
+  /** OPEN, BLOCKED or GATE per cell. */
   readonly blocked: Uint8Array;
+  /** Owner of the gate on each GATE cell. */
+  private readonly gateOwners: Int32Array;
+  /**
+   * The player whose unit is moving right now: their own gates count as
+   * open. -1 (the default) means every gate is closed, for placing buildings
+   * and for anything that isn't one unit's movement. Systems that move units
+   * set this per unit and put it back to -1 when they finish.
+   */
+  mover = -1;
   /** Connected-area label per cell (-1 for blocked). Two cells with the same label can reach each other. */
   private readonly regionLabels: Int32Array;
+  /** Number of cells in each region, indexed by label. */
+  private regionSizes: number[] = [];
   private regionsDirty = true;
 
   constructor(readonly size: number) {
     this.blocked = new Uint8Array(size * size);
+    this.gateOwners = new Int32Array(size * size);
     this.regionLabels = new Int32Array(size * size);
   }
 
-  static fromMap(map: GameMap): PassGrid {
+  /** Where land units can go. With openForest, trees don't block (Barbarians walk through forests). */
+  static fromMap(map: GameMap, openForest = false): PassGrid {
     const grid = new PassGrid(map.size);
     for (let i = 0; i < map.tiles.length; i++) {
       if (map.tiles[i] === Terrain.DeepWater) grid.blocked[i] = 1;
     }
     for (const object of map.objects) {
-      if (object.kind !== 'deer') grid.setBlocked(object.x, object.y, true);
+      if (openForest && object.kind === 'tree') continue;
+      if (objectBlocks(object.kind)) grid.setBlocked(object.x, object.y, true);
     }
     const half = Math.floor(HEARTH.size / 2);
     for (const start of map.starts) {
       for (let y = start.y - half; y <= start.y + half; y++) {
         for (let x = start.x - half; x <= start.x + half; x++) grid.setBlocked(x, y, true);
       }
+    }
+    return grid;
+  }
+
+  /** Where ships can go: deep and shallow water. Buildings never stand on water, so this never changes. */
+  static waterFromMap(map: GameMap): PassGrid {
+    const grid = new PassGrid(map.size);
+    for (let i = 0; i < map.tiles.length; i++) {
+      if (!isSailable(map.tiles[i] as Terrain)) grid.blocked[i] = 1;
     }
     return grid;
   }
@@ -43,9 +80,25 @@ export class PassGrid {
   setBlocked(x: number, y: number, blocked: boolean): void {
     if (!this.inBounds(x, y)) return;
     const index = y * this.size + x;
-    const value = blocked ? 1 : 0;
+    const value = blocked ? BLOCKED : OPEN;
     if (this.blocked[index] !== value) {
       this.blocked[index] = value;
+      this.regionsDirty = true;
+    }
+  }
+
+  /**
+   * Puts a gate on a cell. Gates join areas (a walled base with a gate is
+   * one region with the land outside it), so reachability checks treat them
+   * as open; the pathfinder and collisions treat them as walls for everyone
+   * but the owner.
+   */
+  setGate(x: number, y: number, owner: number): void {
+    if (!this.inBounds(x, y)) return;
+    const index = y * this.size + x;
+    this.gateOwners[index] = owner;
+    if (this.blocked[index] !== GATE) {
+      this.blocked[index] = GATE;
       this.regionsDirty = true;
     }
   }
@@ -55,6 +108,44 @@ export class PassGrid {
     if (!this.inBounds(x, y)) return -1;
     if (this.regionsDirty) this.computeRegions();
     return this.regionLabels[y * this.size + x] as number;
+  }
+
+  /** Number of open cells in a region (0 for -1 or an unknown label). */
+  regionSize(region: number): number {
+    if (this.regionsDirty) this.computeRegions();
+    return this.regionSizes[region] ?? 0;
+  }
+
+  /**
+   * For a cell in a pocket (a connected area of at most pocketCells cells
+   * that touches a bigger area only through a diagonal corner gap), the cell
+   * of the bigger area just across that gap, closest to (x, y) and
+   * preferring the area `prefer`. Null if the cell isn't in a pocket, or the
+   * pocket is fully walled in.
+   */
+  pocketExit(x: number, y: number, pocketCells: number, prefer = -1): [number, number] | null {
+    const region = this.region(x, y);
+    if (region < 0 || this.regionSize(region) > pocketCells) return null;
+    let best: [number, number] | null = null;
+    let bestScore = Infinity;
+    // A pocket is tiny, so every cell of it is within pocketCells steps of (x, y).
+    for (let py = y - pocketCells; py <= y + pocketCells; py++) {
+      for (let px = x - pocketCells; px <= x + pocketCells; px++) {
+        if (this.region(px, py) !== region) continue;
+        for (const [dx, dy] of DIAGONALS) {
+          const cx = px + dx;
+          const cy = py + dy;
+          const other = this.region(cx, cy);
+          if (other < 0 || other === region || this.regionSize(other) <= pocketCells) continue;
+          const score = (cx - x) * (cx - x) + (cy - y) * (cy - y) + (other === prefer ? 0 : 1000);
+          if (score < bestScore) {
+            bestScore = score;
+            best = [cx, cy];
+          }
+        }
+      }
+    }
+    return best;
   }
 
   /** Open cell closest to (x, y) that is in the given region. */
@@ -83,6 +174,7 @@ export class PassGrid {
     const blocked = this.blocked;
     labels.fill(-1);
     const queue = new Int32Array(size * size);
+    const sizes: number[] = [];
     let nextLabel = 0;
     for (let start = 0; start < labels.length; start++) {
       if (blocked[start] === 1 || labels[start] !== -1) continue;
@@ -107,14 +199,18 @@ export class PassGrid {
           queue[tail++] = neighbor;
         }
       }
+      sizes.push(tail);
     }
+    this.regionSizes = sizes;
     this.regionsDirty = false;
   }
 
   /** Cell (x, y) is blocked. Everything outside the map counts as blocked. */
   isBlocked(x: number, y: number): boolean {
     if (!this.inBounds(x, y)) return true;
-    return this.blocked[y * this.size + x] === 1;
+    const index = y * this.size + x;
+    const value = this.blocked[index];
+    return value === BLOCKED || (value === GATE && this.gateOwners[index] !== this.mover);
   }
 
   /** The cell containing world point (x, y) is blocked. */

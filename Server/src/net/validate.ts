@@ -3,6 +3,7 @@
 
 import {
   AI_DIFFICULTIES,
+  CHAT_MAX_LENGTH,
   MAX_UNITS_PER_COMMAND,
   PLAYER_NAME_MAX_LENGTH,
   ROOM_CODE_ALPHABET,
@@ -71,10 +72,11 @@ export function parseCommand(value: unknown): PlayerCommand | null {
     case 'cancelAdvance':
       if (!isId(command.buildingId)) return null;
       return { type: command.type, buildingId: command.buildingId };
-    case 'rally': {
+    case 'rally':
+    case 'sortie': {
       const buildingIds = parseUnitIds(command.buildingIds);
       if (!buildingIds || !point || !isId(command.targetId)) return null;
-      return { type: 'rally', buildingIds, x: command.x as number, y: command.y as number, targetId: command.targetId };
+      return { type: command.type, buildingIds, x: command.x as number, y: command.y as number, targetId: command.targetId };
     }
     default:
       break;
@@ -94,6 +96,12 @@ export function parseCommand(value: unknown): PlayerCommand | null {
     case 'ability':
       if (!point) return null;
       return { type: 'ability', unitIds, x: command.x as number, y: command.y as number };
+    case 'board':
+      if (!isId(command.transportId)) return null;
+      return { type: 'board', unitIds, transportId: command.transportId };
+    case 'unload':
+      if (!point) return null;
+      return { type: 'unload', unitIds, x: command.x as number, y: command.y as number };
     case 'wall': {
       const { kind, x1, y1, x2, y2 } = command;
       if (!isId(kind) || !isInteger(x1) || !isInteger(y1) || !isInteger(x2) || !isInteger(y2)) return null;
@@ -157,6 +165,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'command': {
       const command = parseCommand(message.command);
       return command ? { t: 'command', command } : null;
+    }
+    case 'chat': {
+      if (typeof message.text !== 'string') return null;
+      // Control characters out, spaces squeezed, length capped. The client shows it as plain text.
+      const text = message.text
+        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, CHAT_MAX_LENGTH);
+      return text ? { t: 'chat', text } : null;
     }
     case 'ping':
       if (!isInteger(message.id)) return null;

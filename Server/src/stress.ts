@@ -8,7 +8,10 @@ import { POPULATION_CAP, findNode, gathererCounts, spawnUnit, unitKind } from '@
 import type { PlayerCommand, ResourceType, World } from '@ember/shared';
 
 const VILLAGERS = 50;
-const ARMY_KINDS = ['club_fighter', 'spear_fighter', 'axe_warrior', 'rock_thrower', 'bow_hunter'];
+const ARMY_KINDS = [
+  'club_fighter', 'spear_fighter', 'mace_fighter', 'rock_thrower', 'javelin_thrower', 'slinger',
+  'short_sword', 'phalanx', 'bowman', 'horseman', 'chariot_archer', 'catapult', 'crossbowman', 'knight',
+];
 
 /** Tops every player up to a full population: villagers on resources, an army for the rest. */
 export function fillPopulations(world: World, queue: (playerId: number, command: PlayerCommand) => void): void {

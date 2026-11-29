@@ -1,0 +1,120 @@
+// Copper era units. See era1-prehistoric.ts for how EE's numbers become Ember's.
+
+import type { UnitType } from './types';
+
+export const ERA3_UNITS: readonly UnitType[] = [
+  {
+    // EE Maceman: hp 150, attack 13 shock, speed 12, 30 food 30 iron, arrow
+    // armor 4. Upgrade of the Clubman (40 food 40 iron, 40 s).
+    id: 'mace_fighter',
+    name: 'Maceman',
+    era: 3,
+    upgradeOf: 'club_fighter',
+    upgradeCost: { food: 40, iron: 40 },
+    upgradeTime: 20,
+    speed: 1.44,
+    radius: 0.32,
+    sight: 6,
+    cost: { food: 30, iron: 30 },
+    trainTime: 16,
+    hp: 75,
+    class: 'infantry',
+    armor: { shock: 0, pierce: 0, arrow: 3 },
+    attack: { damage: 9.75, damageType: 'shock', range: 0.3, cooldown: 2, vsBuildings: 1, bonus: { infantry: 1.5, archer: 1.5, horse_archer: 1.5, siege: 1.5 } },
+    aggroRange: 5,
+  },
+  {
+    // EE Simple Bowman: hp 95, attack 9 arrow, range 4, speed 11, 30 wood 30
+    // gold, 38 s, arrow 1, pierce 3. Upgrade of the Slinger (25 wood 25 gold).
+    id: 'bowman',
+    name: 'Simple Bowman',
+    era: 3,
+    upgradeOf: 'slinger',
+    upgradeCost: { wood: 25, gold: 25 },
+    upgradeTime: 20,
+    speed: 1.32,
+    radius: 0.28,
+    sight: 8,
+    cost: { wood: 40, gold: 30 },
+    trainTime: 19,
+    hp: 48,
+    class: 'archer',
+    armor: { shock: 0, pierce: 2.25, arrow: 0.75 },
+    attack: { damage: 6.75, damageType: 'arrow', range: 7, cooldown: 2, projectileSpeed: 11, projectile: 'arrow', vsBuildings: 0.3, bonus: { spear: 1.75, elephant: 2, lancer: 1.5 } },
+    aggroRange: 8,
+  },
+  {
+    // EE Javelin Thrower: hp 130, attack 11 pierce, range 3, speed 11, 30
+    // wood 30 gold, 38 s, shock armor 4. Beats swords and elephants.
+    id: 'javelin_thrower',
+    name: 'Javelin Thrower',
+    era: 3,
+    speed: 1.32,
+    radius: 0.28,
+    sight: 7,
+    cost: { wood: 40, gold: 30 },
+    trainTime: 19,
+    hp: 65,
+    class: 'thrower',
+    armor: { shock: 3, pierce: 0, arrow: 0 },
+    attack: { damage: 8.25, damageType: 'pierce', range: 6, cooldown: 2, projectileSpeed: 11, projectile: 'spear', vsBuildings: 0.3, bonus: { infantry: 1.5, elephant: 2, cavalry: 1.25 } },
+    aggroRange: 7,
+  },
+  {
+    // EE Horseman: hp 240, attack 17 shock, speed 16, 60 food 60 gold, 43 s,
+    // arrow 6, pop 2. Rides down archers and throwers; spears beat it.
+    id: 'horseman',
+    name: 'Horseman',
+    era: 3,
+    speed: 1.92,
+    radius: 0.42,
+    sight: 7,
+    cost: { food: 60, gold: 60 },
+    trainTime: 21,
+    pop: 2,
+    hp: 120,
+    class: 'cavalry',
+    armor: { shock: 0, pierce: 0, arrow: 4.5 },
+    attack: { damage: 12.75, damageType: 'shock', range: 0.35, cooldown: 2, vsBuildings: 0.5, bonus: { archer: 1.5, horse_archer: 2, thrower: 1.5, siege: 2, priest: 1.5 } },
+    aggroRange: 6,
+  },
+  {
+    // EE warrior hero (from the Copper era): a strong fighter whose War Cry
+    // drives your units nearby to hit harder.
+    id: 'chieftain',
+    name: 'Warrior',
+    era: 3,
+    speed: 1.56,
+    radius: 0.36,
+    sight: 8,
+    cost: { food: 200, gold: 150, iron: 100 },
+    trainTime: 40,
+    hp: 400,
+    class: 'hero',
+    armor: { shock: 3, pierce: 2, arrow: 3 },
+    attack: { damage: 18, damageType: 'shock', range: 0.35, cooldown: 1.4, vsBuildings: 1 },
+    aggroRange: 6,
+    hero: true,
+    ability: { id: 'warcry', name: 'War Cry', cooldown: 60, range: 0, radius: 6, damageBonus: 0.4, duration: 12 },
+  },
+  {
+    // EE strategist hero (from the Copper era): heals your units nearby, and
+    // his Battle Cry takes the heart out of enemies around him.
+    id: 'general',
+    name: 'Strategist',
+    era: 3,
+    speed: 1.56,
+    radius: 0.36,
+    sight: 9,
+    cost: { food: 200, gold: 150, iron: 100 },
+    trainTime: 40,
+    hp: 330,
+    class: 'hero',
+    armor: { shock: 2, pierce: 2, arrow: 2 },
+    attack: { damage: 11, damageType: 'shock', range: 0.35, cooldown: 1.5, vsBuildings: 1 },
+    aggroRange: 6,
+    hero: true,
+    heal: { amount: 3, range: 5, cooldown: 1 },
+    ability: { id: 'battle_cry', name: 'Battle Cry', cooldown: 60, range: 0, radius: 7, damagePenalty: 0.4, duration: 15 },
+  },
+];

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { TICK_RATE } from '@ember/shared';
 import type { ServerMessage } from '@ember/shared';
 import { replay, fingerprint, runHeadless } from '../src/ai/headless';
+import { counterWeights, logEdge } from '../src/ai/counters';
+import { unitKind } from '@ember/shared';
 import { parseCommand } from '../src/net/validate';
 import { Room } from '../src/rooms/room';
 import { Match } from '../src/match';
@@ -18,7 +20,7 @@ describe('AI players', () => {
       const result = runHeadless({ seed: 11, players: ['normal', 'idle'], maxMinutes: 25 });
       const ai = result.players[0]!;
       expect(result.winners).toEqual([1]);
-      expect(ai.era).toBe(2);
+      expect(ai.era).toBeGreaterThanOrEqual(2);
       expect(minutes(result.eraTicks[1]!)).toBeLessThan(9);
       expect(ai.villagers).toBeGreaterThanOrEqual(20);
     },
@@ -139,6 +141,40 @@ describe('computer players on the server', () => {
       expect(sent.some((s) => s.message.t === 'era')).toBe(true);
       const aiUnits = [...world.units.values()].filter((u) => u.owner === 2).length;
       expect(aiUnits).toBeGreaterThan(25);
+    },
+    LONG,
+  );
+});
+
+describe('AI counter-picking', () => {
+  const pick = (candidates: string[], enemy: Array<[string, number]>) => {
+    const weights = counterWeights(
+      candidates.map(unitKind),
+      new Map(enemy.map(([id, n]) => [unitKind(id), n])),
+    );
+    return candidates.reduce((best, id) => ((weights.get(unitKind(id)) ?? 0) > (weights.get(unitKind(best)) ?? 0) ? id : best));
+  };
+
+  // Pairs from the same EE age, as in EE's own Bronze-age damage table.
+  it('spears beat horsemen, swords beat archers, mounted archers beat spears', () => {
+    expect(logEdge(unitKind('phalanx'), unitKind('horseman'))).toBeGreaterThan(0);
+    expect(logEdge(unitKind('short_sword'), unitKind('bowman'))).toBeGreaterThan(0);
+    expect(logEdge(unitKind('chariot_archer'), unitKind('phalanx'))).toBeGreaterThan(0);
+    expect(logEdge(unitKind('chariot_archer'), unitKind('javelin_thrower'))).toBeGreaterThan(0);
+  });
+
+  it('trains what beats the army it has seen', () => {
+    const bronze = ['phalanx', 'short_sword', 'bowman', 'horseman', 'javelin_thrower'];
+    expect(pick(bronze, [['horseman', 10]])).toBe('phalanx');
+    expect(pick(bronze, [['phalanx', 10]])).not.toBe('short_sword');
+    expect(['short_sword', 'horseman']).toContain(pick(bronze, [['bowman', 10]]));
+  });
+
+  it(
+    'reaches the later eras in a long game',
+    () => {
+      const result = runHeadless({ seed: 7, players: ['hard', 'normal'], maxMinutes: 40 });
+      expect(Math.max(...result.players.map((p) => p.era))).toBeGreaterThanOrEqual(4);
     },
     LONG,
   );

@@ -1,6 +1,6 @@
 // Minimap in the bottom-left corner: the whole map as a small diamond, the
 // way the main view sees it.
-//   terrain, trees, stone and berries, under the fog (black where never
+//   terrain, trees, stone, gold, iron, berries and fish, under the fog (black where never
 //   seen, dimmed where seen before)
 //   buildings and units in their owner's color, wild animals in tan
 //   the camera's view as a white outline
@@ -18,7 +18,7 @@ import { el } from './dom';
 const WIDTH = 224;
 const HEIGHT = WIDTH / 2;
 const REFRESH_MS = 250;
-const OBJECT_COLORS: Record<string, number> = { tree: 0x2c4a22, stone: 0xa8a8ae, berries: 0xb8404c };
+const OBJECT_COLORS: Record<string, number> = { tree: 0x2c4a22, stone: 0xa8a8ae, berries: 0xb8404c, gold: 0xe8c040, iron: 0x6a7080, fish: 0x9ad0e8 };
 const ALERT_MS = 2500;
 
 export interface MinimapHandlers {
@@ -54,6 +54,8 @@ export class Minimap {
   private dragging = false;
   private readonly abort = new AbortController();
   private readonly alerts: Array<{ x: number; y: number; age: number }> = [];
+  /** Where the most recent alert was (tiles), for Space. */
+  lastAlert: { x: number; y: number } | null = null;
   private lastHp = new Map<number, number>();
 
   constructor(
@@ -200,6 +202,7 @@ export class Minimap {
       // One alert per area at a time.
       if (this.alerts.some((a) => Math.abs(a.x - x) + Math.abs(a.y - y) < 12 && a.age < ALERT_MS * 0.8)) return;
       this.alerts.push({ x, y, age: 0 });
+      this.lastAlert = { x, y };
     };
     for (const unit of state.units.values()) if (unit.owner === this.myId && !unit.carcass) hurt(unit.id, unit.hp, unit.x, unit.y);
     for (const b of state.buildings.values()) {

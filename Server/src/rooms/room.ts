@@ -56,6 +56,10 @@ interface AiSeat {
 
 type Seat = HumanSeat | AiSeat;
 
+/** Chat flood guard: at most this many messages per player in CHAT_WINDOW_MS. */
+const CHAT_PER_WINDOW = 5;
+const CHAT_WINDOW_MS = 5000;
+
 function newToken(): string {
   return randomBytes(SEAT_TOKEN_LENGTH).toString('base64url').slice(0, SEAT_TOKEN_LENGTH);
 }
@@ -65,6 +69,8 @@ export class Room {
   /** In join order. The first person still here is the host. */
   private readonly seats: Seat[] = [];
   private match: Match | null = null;
+  /** When each player last sent chat messages (flood guard). */
+  private readonly chatTimes = new Map<number, number[]>();
   private matchStart: { settings: MapSettings; mapHash: number; players: MatchPlayer[] } | null = null;
 
   /** Called when the last person's seat is given up, so the manager can close the room. */
@@ -271,6 +277,18 @@ export class Room {
   command(from: Connection, command: PlayerCommand): void {
     const seat = this.seatOf(from);
     if (seat) this.match?.queueCommand(seat.id, command);
+  }
+
+  /** In-match chat to everyone in the room (players who are out can still talk). */
+  chat(from: Connection, text: string): void {
+    const seat = this.seatOf(from);
+    if (!seat || this.phase !== 'playing') return;
+    const now = Date.now();
+    const recent = (this.chatTimes.get(seat.id) ?? []).filter((time) => now - time < CHAT_WINDOW_MS);
+    if (recent.length >= CHAT_PER_WINDOW) return;
+    recent.push(now);
+    this.chatTimes.set(seat.id, recent);
+    this.broadcast({ t: 'chat', from: seat.id, text });
   }
 
   broadcast(message: ServerMessage): void {

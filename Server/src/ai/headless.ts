@@ -15,9 +15,11 @@ import {
   generateMap,
   slotsForPlayers,
   stepWorld,
+  RESOURCE_TYPES,
+  emptyResources,
   unitType,
 } from '@ember/shared';
-import type { AiDifficulty, MapSettings, PlayerCommand, World } from '@ember/shared';
+import type { AiDifficulty, MapSettings, PlayerCommand, ResourceType, World } from '@ember/shared';
 import { AiPlayer } from './ai-player';
 
 export interface CommandRecord {
@@ -44,7 +46,7 @@ export interface PlayerSummary {
   villagers: number;
   army: number;
   buildings: number;
-  resources: { food: number; wood: number; stone: number };
+  resources: Record<ResourceType, number>;
 }
 
 export interface HeadlessResult {
@@ -98,7 +100,8 @@ export function runHeadless(options: HeadlessOptions): HeadlessResult {
     pending = [];
     stepWorld(world);
     const simulated = performance.now();
-    for (const playerId of world.events.eras) eraTicks[playerId] = world.tick;
+    // The Stone era: the first era each player reaches.
+    for (const playerId of world.events.eras) if (eraTicks[playerId] === null) eraTicks[playerId] = world.tick;
 
     // The AI decides after the tick and its commands apply at the start of the next one (as on the server).
     for (const ai of ais) {
@@ -178,7 +181,8 @@ export function summarize(world: World, setups: Array<{ id: number; ai?: AiDiffi
     }
     let buildings = 0;
     for (const building of world.buildings.values()) if (building.owner === id) buildings++;
-    const resources = player?.resources ?? { food: 0, wood: 0, stone: 0 };
+    const resources = emptyResources();
+    for (const type of RESOURCE_TYPES) resources[type] = Math.floor(player?.resources[type] ?? 0);
     return {
       id,
       ...(ai ? { ai } : {}),
@@ -187,7 +191,7 @@ export function summarize(world: World, setups: Array<{ id: number; ai?: AiDiffi
       villagers,
       army,
       buildings,
-      resources: { food: Math.floor(resources.food), wood: Math.floor(resources.wood), stone: Math.floor(resources.stone) },
+      resources,
     };
   });
 }
@@ -215,9 +219,7 @@ export function fingerprint(world: World): string {
     mix(building.damage);
   }
   for (const player of world.players) {
-    mix(player.resources.food);
-    mix(player.resources.wood);
-    mix(player.resources.stone);
+    for (const type of RESOURCE_TYPES) mix(player.resources[type]);
     mix(player.era);
   }
   return hash.toString(16).padStart(8, '0');

@@ -24,7 +24,7 @@ export function defeatSystem(world: World): void {
     }
     if (!alive) {
       for (const unit of world.units.values()) {
-        if (unit.owner === player.id && unitType(unit.kind).builds) {
+        if (unit.owner === player.id && (unitType(unit.kind).builds || unit.cargo.some((passenger) => unitType(passenger.kind).builds))) {
           alive = true;
           break;
         }

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildAtlas } from '../build';
+import { CHARACTERS } from '../spec';
 import { blank, frameSize, isTeamColor, pack, splitTeamColor, teamShade } from '../lib';
 import { writeSampleArt } from '../sample-art';
 import { TEAM_SUFFIX, frameNames } from '../../../Client/src/assets/art-manifest';
@@ -82,7 +83,7 @@ describe('atlas build', () => {
       expect(frames[walk + TEAM_SUFFIX]).toBeDefined(); // team-color mask
       expect(frames[frameNames.unit('deer', 'walk', 'ne', 0) + TEAM_SUFFIX]).toBeUndefined();
       expect(frames[frameNames.building('hut_e1', 'rubble') + TEAM_SUFFIX]).toBeUndefined();
-      expect(result.coverage[0]).toMatch(/Units and animals: 5 of 13/);
+      expect(result.coverage[0]).toBe(`Units and animals: 5 of ${Object.keys(CHARACTERS).length} complete`);
     } finally {
       await rm(src, { recursive: true, force: true });
       await rm(out, { recursive: true, force: true });

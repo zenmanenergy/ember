@@ -1,9 +1,11 @@
 // In-game bar across the top: game name, your resources and population,
-// room code, players (crossed out when they're out), Resign and Leave.
+// room code, players (crossed out when they're out), Full screen, Resign and Leave.
 
 import { GAME_NAME } from '@ember/shared';
+import { STATS_POPULATION, STATS_POPULATION_CAP } from '@ember/shared';
 import type { MatchPlayer, PlayerStats } from '@ember/shared';
 import { cssColor, el } from './dom';
+import { toggleFullScreen } from '../input/full-screen';
 
 /** More players than this are shown as color chips only (names on hover), so the bar fits. */
 const COMPACT_ABOVE = 4;
@@ -20,6 +22,12 @@ export class TopBar {
   private readonly playerTags = new Map<number, HTMLSpanElement>();
   private readonly resign: HTMLButtonElement;
   private readonly era: HTMLSpanElement;
+  /** Wonder victory countdowns. */
+  private readonly wonders: HTMLSpanElement;
+  private wonderText = '';
+  /** Shows the stats screen again; appears once there are stats. */
+  private readonly results: HTMLButtonElement;
+  private onResults: (() => void) | null = null;
   /** Short announcements under the bar (someone reached a new era). */
   readonly notice: HTMLDivElement;
   private noticeTimer = 0;
@@ -47,6 +55,14 @@ export class TopBar {
       playerList.append(tag);
     }
 
+    const fullScreen = el('button', { type: 'button', class: 'secondary', title: 'Full screen (Alt + Enter). Hold Esc to leave.' }, 'Full screen');
+    fullScreen.onclick = () => void toggleFullScreen();
+    document.addEventListener('fullscreenchange', () => {
+      fullScreen.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+    });
+    this.results = el('button', { type: 'button', class: 'secondary' }, 'Results');
+    this.results.style.display = 'none';
+    this.results.onclick = () => this.onResults?.();
     const leave = el('button', { class: 'secondary' }, 'Leave');
     leave.onclick = onLeave;
     this.resign = el('button', { class: 'secondary resign' }, 'Resign');
@@ -66,7 +82,7 @@ export class TopBar {
     };
     this.warning = el('span', { class: 'warning' });
 
-    const labels = ['Food', 'Wood', 'Stone'];
+    const labels = ['Food', 'Wood', 'Stone', 'Gold', 'Iron'];
     this.values = labels.map(() => el('span', { class: 'value' }, '-'));
     this.population = el('span', { class: 'value' }, '-');
     const resources = el('div', { class: 'resources' });
@@ -89,6 +105,8 @@ export class TopBar {
     resources.append(this.era);
     this.notice = el('div', { class: 'notice' });
     this.notice.style.display = 'none';
+    this.wonders = el('span', { class: 'wonders' });
+    this.wonders.style.display = 'none';
 
     this.root = el(
       'div',
@@ -98,7 +116,10 @@ export class TopBar {
       el('span', { class: 'room' }, `Game ${roomCode}`),
       playerList,
       el('span', { class: 'spacer' }),
+      this.wonders,
       this.warning,
+      this.results,
+      fullScreen,
       this.resign,
       leave,
     );
@@ -109,9 +130,9 @@ export class TopBar {
     const key = stats.join(',');
     if (key === this.shown) return;
     this.shown = key;
-    for (let i = 0; i < 3; i++) (this.values[i] as HTMLSpanElement).textContent = String(stats[i]);
-    this.population.textContent = `${stats[3]}/${stats[4]}`;
-    this.population.classList.toggle('full', stats[3] >= stats[4]);
+    this.values.forEach((value, i) => (value.textContent = String(stats[i])));
+    this.population.textContent = `${stats[STATS_POPULATION]}/${stats[STATS_POPULATION_CAP]}`;
+    this.population.classList.toggle('full', stats[STATS_POPULATION] >= stats[STATS_POPULATION_CAP]);
   }
 
   /** A player is out: their name is crossed out. */
@@ -135,6 +156,12 @@ export class TopBar {
     this.resign.style.display = 'none';
   }
 
+  /** Shows the Results button (stats screen). */
+  showResultsButton(onClick: () => void): void {
+    this.onResults = onClick;
+    this.results.style.display = '';
+  }
+
   setEra(name: string): void {
     this.era.textContent = `${name} era`;
   }
@@ -145,6 +172,23 @@ export class TopBar {
     this.notice.style.display = '';
     window.clearTimeout(this.noticeTimer);
     this.noticeTimer = window.setTimeout(() => (this.notice.style.display = 'none'), 5000);
+  }
+
+  /**
+   * Wonder victory countdowns: who wins when, if their wonders keep standing.
+   * timers: [player id, tick they win at]; now: the current tick.
+   */
+  setWonders(timers: ReadonlyArray<readonly [number, number]>, now: number, tickRate: number, names: ReadonlyMap<number, string>): void {
+    const parts = timers.map(([playerId, tick]) => {
+      const left = Math.max(0, Math.ceil((tick - now) / tickRate));
+      const name = playerId === this.myId ? 'You' : (names.get(playerId) ?? 'Someone');
+      return `${name} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    });
+    const text = parts.length > 0 ? `Wonder victory: ${parts.join(', ')}` : '';
+    if (text === this.wonderText) return;
+    this.wonderText = text;
+    this.wonders.textContent = text;
+    this.wonders.style.display = text ? '' : 'none';
   }
 
   setWarning(text: string): void {

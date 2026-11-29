@@ -9,7 +9,7 @@ import http from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { BASE_PATH, DEFAULT_PORT, PROTOCOL_VERSION, WS_PATH, validateUnitData } from '@ember/shared';
+import { BASE_PATH, DEFAULT_PORT, PROTOCOL_VERSION, WS_PATH, validateResearchData, validateUnitData } from '@ember/shared';
 import { Connection } from './net/connection';
 import { serveStatic } from './net/static';
 import { RoomManager } from './rooms/room-manager';
@@ -17,6 +17,7 @@ import { log } from './log';
 
 // Bad game data should stop the server at startup with a clear error, not mid-match.
 validateUnitData();
+validateResearchData();
 
 const port = Number(process.env.PORT ?? DEFAULT_PORT);
 const clientDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../Client/dist');

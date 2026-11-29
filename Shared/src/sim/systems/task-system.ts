@@ -15,9 +15,11 @@ import { buildingType } from '../../data/buildings/index';
 import { unitType } from '../../data/units/index';
 import { directionFromVector } from '../direction';
 import { issueMove, stopUnit } from './pathing-system';
-import { finishBuilding, playerById, removeNode } from '../world';
+import { finishBuilding, playerById, removeNode, statsOf } from '../world';
+import type { GatherCategory } from '../../data/research';
 import { setAttackTarget } from './combat-system';
 import type { Building, ResourceNode, Task, Unit, World } from '../world';
+import { gridOf, isNaval } from '../naval';
 
 const DT = 1 / TICK_RATE;
 /** How close (beyond its own radius) a unit must be to a target's edge to work on it. */
@@ -59,7 +61,7 @@ function nodeArea(node: ResourceNode): Area {
  * can reach, nearest to it. Null if the area is completely walled in.
  */
 export function approachPoint(world: World, unit: Unit, area: Area): [number, number] | null {
-  const grid = world.grid;
+  const grid = gridOf(world, unit);
   const region = grid.region(Math.floor(unit.x), Math.floor(unit.y));
   let best: [number, number] | null = null;
   let bestDistance = Infinity;
@@ -96,7 +98,34 @@ export function gathererCounts(world: World): Map<number, number> {
   return counts;
 }
 
-/** Nearest node of a resource near a point that still has room for a gatherer. */
+/** Fish are for boats, everything else for villagers. */
+export function canGatherNode(naval: boolean, node: ResourceNode): boolean {
+  return (node.kind === 'fish') === naval;
+}
+
+/** How much a gatherer carries per trip. */
+export function carryCapacity(unit: Unit): number {
+  return unitType(unit.kind).carry ?? CARRY_CAPACITY;
+}
+
+/** Can this building take in this unit's load? Boats unload at Docks, villagers at drop-offs (a Granary: food only). */
+export function takesLoadFrom(building: Building, unit: Unit): boolean {
+  const type = buildingType(building.kind);
+  if (isNaval(unit)) return type.dock === true;
+  if (!type.dropOff) return false;
+  return !type.dropOffOnly || (unit.carryType !== null && type.dropOffOnly.includes(unit.carryType));
+}
+
+/** What gathering from this source counts as, for research that speeds it up. */
+function gatherCategory(source: Source, resource: ResourceType): GatherCategory {
+  if (source.building) return 'farm';
+  if (source.carcass) return 'hunt';
+  if (source.node?.kind === 'fish') return 'fish';
+  if (resource === 'food') return 'hunt';
+  return resource;
+}
+
+/** Nearest node of a resource near a point that still has room for a gatherer (fish for boats, the rest for villagers). */
 export function findNode(
   world: World,
   resource: ResourceType,
@@ -105,11 +134,12 @@ export function findNode(
   range: number,
   counts: Map<number, number>,
   exclude = 0,
+  naval = false,
 ): ResourceNode | null {
   let best: ResourceNode | null = null;
   let bestDistance = range * range;
   for (const node of world.nodes.values()) {
-    if (node.resource !== resource || node.id === exclude) continue;
+    if (node.resource !== resource || node.id === exclude || !canGatherNode(naval, node)) continue;
     if ((counts.get(node.id) ?? 0) >= node.maxGatherers) continue;
     const distance = (node.x + 0.5 - x) ** 2 + (node.y + 0.5 - y) ** 2;
     if (distance < bestDistance) {
@@ -125,7 +155,7 @@ function nearestDropOff(world: World, unit: Unit): Building | null {
   let best: Building | null = null;
   let bestDistance = Infinity;
   for (const building of world.buildings.values()) {
-    if (building.owner !== unit.owner || !building.complete || !buildingType(building.kind).dropOff) continue;
+    if (building.owner !== unit.owner || !building.complete || !takesLoadFrom(building, unit)) continue;
     const distance = distanceToArea(unit.x, unit.y, building);
     if (distance < bestDistance) {
       bestDistance = distance;
@@ -144,10 +174,12 @@ export function startGather(world: World, unit: Unit, targetId: number): boolean
   if (!unitType(unit.kind).gather) return false;
   const node = world.nodes.get(targetId);
   if (node) {
+    if (!canGatherNode(isNaval(unit), node)) return false;
     unit.task = newTask('gather', node.id, node.resource, node.x + 0.5, node.y + 0.5);
     unit.lastGatherId = node.id;
     return true;
   }
+  if (isNaval(unit)) return false; // Boats only fish.
   const animal = world.units.get(targetId);
   if (animal && unitType(animal.kind).animal) {
     // Hunting: kill it first (the combat system does that), then gather the carcass.
@@ -237,7 +269,7 @@ function updateGather(world: World, unit: Unit, task: Task): void {
   if (!source) {
     // Used up (or destroyed): find a similar node near the old one.
     const replacement = task.resource
-      ? findNode(world, task.resource, task.homeX, task.homeY, REPLACEMENT_RANGE, gathererCounts(world))
+      ? findNode(world, task.resource, task.homeX, task.homeY, REPLACEMENT_RANGE, gathererCounts(world), 0, isNaval(unit))
       : null;
     if (!replacement) {
       if (unit.carry > 0) task.phase = 'return';
@@ -270,16 +302,19 @@ function updateGather(world: World, unit: Unit, task: Task): void {
   }
   face(unit, source.area);
 
-  const gatherRate = unitType(unit.kind).gather?.[resource] ?? 0;
+  const player = playerById(world, unit.owner);
+  const boost = player ? player.research.gather(gatherCategory(source, resource)) : 1;
+  const gatherRate = (statsOf(world, unit).gather?.[resource] ?? 0) * boost;
   let amount = gatherRate * DT;
   if (source.building) {
     const produces = buildingType(source.building.kind).produces;
-    amount = Math.min(amount, (produces?.rate ?? 0) * DT);
+    amount = Math.min(amount, (produces?.rate ?? 0) * boost * DT);
     if (!gardenTurn(world, unit, source.building)) return;
   }
   if (source.node) amount = Math.min(amount, source.node.amount);
   if (source.carcass) amount = Math.min(amount, source.carcass.food);
-  amount = Math.min(amount, CARRY_CAPACITY - unit.carry);
+  const capacity = carryCapacity(unit);
+  amount = Math.min(amount, capacity - unit.carry);
   unit.carry += amount;
   if (source.node) {
     source.node.amount -= amount;
@@ -290,7 +325,7 @@ function updateGather(world: World, unit: Unit, task: Task): void {
     source.carcass.food -= amount;
     if (source.carcass.food <= 1e-6) world.units.delete(source.carcass.id);
   }
-  if (unit.carry >= CARRY_CAPACITY - 1e-6) {
+  if (unit.carry >= capacity - 1e-6) {
     task.phase = 'return';
     task.dropId = 0;
     task.fails = 0;
@@ -310,7 +345,7 @@ function gardenTurn(world: World, unit: Unit, garden: Building): boolean {
 
 function updateReturn(world: World, unit: Unit, task: Task): void {
   let drop = task.dropId ? world.buildings.get(task.dropId) : undefined;
-  if (!drop || drop.owner !== unit.owner || !drop.complete || !buildingType(drop.kind).dropOff) {
+  if (!drop || drop.owner !== unit.owner || !drop.complete || !takesLoadFrom(drop, unit)) {
     drop = nearestDropOff(world, unit) ?? undefined;
     task.dropId = 0;
   }
@@ -322,7 +357,13 @@ function updateReturn(world: World, unit: Unit, task: Task): void {
   if (!approach(world, unit, task, drop)) return;
 
   const player = playerById(world, unit.owner);
-  if (player && unit.carryType) player.resources[unit.carryType] += unit.carry;
+  if (player && unit.carryType) {
+    // Town Centers and Capitols count stone, gold and iron for more (EE's populated town bonus).
+    const mined = unit.carryType === 'stone' || unit.carryType === 'gold' || unit.carryType === 'iron';
+    const amount = unit.carry * (mined ? 1 + (buildingType(drop.kind).dropBonus ?? 0) : 1);
+    player.resources[unit.carryType] += amount;
+    player.tally.gathered[unit.carryType] += amount;
+  }
   unit.carry = 0;
   task.phase = 'approach';
   task.dropId = 0;
@@ -346,7 +387,10 @@ function updateBuild(world: World, unit: Unit, task: Task): void {
   face(unit, building);
   building.progress += DT;
   if (building.progress >= buildingType(building.kind).buildTime) {
-    finishBuilding(building);
+    finishBuilding(building, world.tick);
+    if (buildingType(building.kind).wonder) world.events.wonders = true;
+    const owner = playerById(world, building.owner);
+    if (owner) owner.tally.built[building.kind] = (owner.tally.built[building.kind] ?? 0) + 1;
     finishBuildTask(world, unit, building);
   }
 }
@@ -399,7 +443,7 @@ function approach(world: World, unit: Unit, task: Task, area: Area): boolean {
 /** Can't get to the target: a gatherer looks for another node of the same kind, anyone else stops. */
 function giveUp(world: World, unit: Unit, task: Task): void {
   if (task.type === 'gather' && task.phase === 'approach' && task.resource) {
-    const other = findNode(world, task.resource, unit.x, unit.y, REPLACEMENT_RANGE, gathererCounts(world), task.targetId);
+    const other = findNode(world, task.resource, unit.x, unit.y, REPLACEMENT_RANGE, gathererCounts(world), task.targetId, isNaval(unit));
     if (other) {
       task.targetId = other.id;
       task.homeX = other.x + 0.5;

@@ -42,7 +42,7 @@ function playersLine(world: World, setups: Array<{ id: number; ai?: AiDifficulty
     .map((p) => {
       if (p.defeated) return `P${p.id} out`;
       const r = p.resources;
-      return `P${p.id} era ${p.era} vil ${p.villagers} army ${p.army} bld ${p.buildings} (${r.food}f ${r.wood}w ${r.stone}s)`;
+      return `P${p.id} era ${p.era} vil ${p.villagers} army ${p.army} bld ${p.buildings} (${r.food}f ${r.wood}w ${r.stone}s ${r.gold}g ${r.iron}i)`;
     })
     .join(' | ');
 }
@@ -62,6 +62,7 @@ function report(result: HeadlessResult, seed: number): boolean {
   console.log(`seed ${seed}: ${names}`);
   console.log(`  winner ${winners} after ${minutes(result.ticks)}`);
   console.log(`  Stone era reached: ${eras}`);
+  console.log(`  last era: ${result.players.map((p) => `P${p.id} ${p.era}`).join(', ')}`);
   console.log(
     `  tick ms: average ${result.tickMs.average.toFixed(3)}, p99 ${result.tickMs.p99.toFixed(3)}, max ${result.tickMs.max.toFixed(1)}` +
       `   AI ms per tick: average ${result.aiMs.average.toFixed(3)}, max ${result.aiMs.max.toFixed(1)}` +

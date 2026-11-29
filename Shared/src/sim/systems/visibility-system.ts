@@ -2,7 +2,13 @@
 // sends a player the enemy units on tiles they can see.
 
 import { buildingType } from '../../data/buildings/index';
-import type { World } from '../world';
+import { unitType } from '../../data/units/index';
+import { Terrain, isSailable } from '../../map/types';
+import { buildingStatsFor } from '../world';
+import type { Unit, World } from '../world';
+
+/** Enemies see a stealthy unit (EE Viking) only this close (tiles), unless a Canine Scout is about. */
+export const STEALTH_RANGE = 2.5;
 
 const circleCache = new Map<number, Int16Array>();
 
@@ -53,6 +59,21 @@ interface Vision {
 }
 
 const visions = new WeakMap<World, Vision>();
+const waterTiles = new WeakMap<World, Int32Array>();
+
+/** Indexes of every water tile on the map (for the Pharos Lighthouse). */
+function waterOf(world: World): Int32Array {
+  let tiles = waterTiles.get(world);
+  if (!tiles) {
+    const list: number[] = [];
+    world.map.tiles.forEach((terrain, index) => {
+      if (isSailable(terrain as Terrain)) list.push(index);
+    });
+    tiles = Int32Array.from(list);
+    waterTiles.set(world, tiles);
+  }
+  return tiles;
+}
 
 function visionOf(world: World): Vision {
   let vision = visions.get(world);
@@ -114,11 +135,30 @@ export function visibilitySystem(world: World): void {
   for (const building of world.buildings.values()) {
     if (!world.visibility.has(building.owner)) continue;
     const half = Math.floor(building.size / 2);
-    update(world, vision, building.id, building.owner, building.x + half, building.y + half, buildingType(building.kind).sight);
+    update(world, vision, building.id, building.owner, building.x + half, building.y + half, buildingStatsFor(world, building.owner, building.kind).sight);
   }
   for (const unit of world.units.values()) {
     if (!world.visibility.has(unit.owner)) continue;
     update(world, vision, unit.id, unit.owner, Math.floor(unit.x), Math.floor(unit.y), unit.sight);
+  }
+  // Wonders that show things: one-tile marks with ids below zero, so they come and go like any other.
+  const size = world.map.size;
+  const tiles = size * size;
+  for (const [owner, powers] of world.wonderPowers) {
+    if (!world.visibility.has(owner)) continue;
+    if (powers.has('reveal_water')) {
+      for (const index of waterOf(world)) update(world, vision, -(1 + owner * 2 * tiles + index), owner, index % size, Math.floor(index / size), 0);
+    }
+    if (powers.has('reveal_buildings')) {
+      for (const building of world.buildings.values()) {
+        if (building.owner === owner) continue;
+        for (let ty = building.y; ty < building.y + building.size; ty++) {
+          for (let tx = building.x; tx < building.x + building.size; tx++) {
+            update(world, vision, -(1 + (owner * 2 + 1) * tiles + ty * size + tx), owner, tx, ty, 0);
+          }
+        }
+      }
+    }
   }
   for (const [id, stamp] of vision.stamps) {
     if (vision.seen.has(id)) continue;
@@ -148,4 +188,30 @@ export function canSee(world: World, playerId: number, x: number, y: number): bo
   const ty = Math.floor(y);
   if (tx < 0 || ty < 0 || tx >= size || ty >= size) return false;
   return visible[ty * size + tx] === 1;
+}
+
+/**
+ * Can the player see this unit? Its tile must be in sight; a stealthy enemy
+ * (EE Viking) also has to be within STEALTH_RANGE of one of the player's
+ * units or buildings, or in sight of one of their Canine Scouts.
+ */
+export function canSeeUnit(world: World, playerId: number, unit: Unit): boolean {
+  if (unit.owner === playerId) return true;
+  if (!canSee(world, playerId, unit.x, unit.y)) return false;
+  if (!unitType(unit.kind).stealth) return true;
+  let spotted = false;
+  world.spatial.forEachNear(unit.x, unit.y, 12, (other) => {
+    if (spotted || other.owner !== playerId) return;
+    const distance = Math.sqrt((other.x - unit.x) ** 2 + (other.y - unit.y) ** 2);
+    if (distance <= STEALTH_RANGE + other.radius + unit.radius) spotted = true;
+    else if (unitType(other.kind).detects && distance <= other.sight) spotted = true;
+  });
+  if (spotted) return true;
+  for (const building of world.buildings.values()) {
+    if (building.owner !== playerId) continue;
+    const dx = Math.max(building.x - unit.x, 0, unit.x - (building.x + building.size));
+    const dy = Math.max(building.y - unit.y, 0, unit.y - (building.y + building.size));
+    if (dx * dx + dy * dy <= STEALTH_RANGE * STEALTH_RANGE) return true;
+  }
+  return false;
 }

@@ -844,3 +844,219 @@ select.difficulty {
 .top-bar .player {
   white-space: nowrap;
 }
+
+/* After stage 8: end-of-match stats (Empire Earth style tabs) */
+
+.match-result {
+  z-index: 10;
+}
+
+.match-result .card {
+  width: min(900px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.match-result .detail {
+  margin: 8px 0 16px;
+}
+
+.match-result .tabs,
+.match-result .lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
+.match-result .tab {
+  padding: 4px 12px;
+  background: transparent;
+  border: 1px solid var(--panel-border);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.match-result .tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1a1208;
+}
+
+.match-result .stats-body {
+  min-height: 140px;
+  margin-bottom: 18px;
+  overflow-x: auto;
+}
+
+.match-result .waiting {
+  padding-top: 50px;
+  color: var(--muted);
+}
+
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.stats-table th {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--panel-border);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.stats-table th:first-child,
+.stats-table td:first-child {
+  text-align: left;
+}
+
+.stats-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.stats-table tr.me td {
+  background: rgba(232, 137, 58, 0.08);
+}
+
+.stats-table td.best {
+  color: #ffd34a;
+  font-weight: 700;
+}
+
+.match-result .who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.match-result .swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+}
+
+.timeline {
+  width: 100%;
+  height: auto;
+}
+
+.timeline .grid {
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 1;
+}
+
+.timeline .axis {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.timeline .series {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.timeline .series.me {
+  stroke-width: 3.5;
+}
+
+.match-result .legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  justify-content: center;
+  font-size: 13px;
+}
+
+/* After stage 8: in-game chat */
+
+.chat {
+  position: absolute;
+  z-index: 3;
+  left: 266px;
+  bottom: 150px;
+  width: min(520px, calc(100vw - 290px));
+  pointer-events: none;
+  font-size: 14px;
+}
+
+.chat-log {
+  max-height: 180px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-line {
+  display: none;
+  align-self: flex-start;
+  padding: 2px 8px;
+  background: rgba(10, 9, 7, 0.7);
+  border-radius: 3px;
+  text-shadow: 0 1px 2px #000;
+  overflow-wrap: anywhere;
+}
+
+.chat-line.fresh {
+  display: block;
+  animation: chat-fade 10s linear forwards;
+}
+
+@keyframes chat-fade {
+  0%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.chat-line.note {
+  color: var(--muted);
+  font-style: normal;
+}
+
+.chat-name {
+  font-weight: 700;
+}
+
+/* While typing, the whole recent history shows and can be scrolled. */
+.chat.open {
+  pointer-events: auto;
+}
+
+.chat.open .chat-log {
+  overflow-y: auto;
+}
+
+.chat.open .chat-line {
+  display: block;
+  animation: none;
+  opacity: 1;
+}
+
+.chat-input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  padding: 7px 10px;
+  background: rgba(20, 18, 14, 0.95);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+}

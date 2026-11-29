@@ -3,12 +3,14 @@
 // Used for the placement preview and for working out what a click is on.
 // The server has the real state; this is only ever this player's view of it.
 
-import { PassGrid, RESOURCE_NODES, buildingType, checkPlacement } from '@ember/shared';
+import { PassGrid, RESOURCE_NODES, buildingType, checkBuildingPlacement, nearProblemAmong, objectBlocks } from '@ember/shared';
 import type { BuildingSnapshot, GameMap, MapObjectKind } from '@ember/shared';
 import type { SnapshotStore } from '../net/snapshot-store';
 
 export class KnownWorld {
   private grid: PassGrid;
+  /** Where ships can go (it never changes), for the Dock's shore rule. */
+  private readonly water: PassGrid;
   /** Node id (object index + 1) per tile, 0 for none. */
   private readonly nodeAtTile: Int32Array;
   private readonly gone = new Set<number>();
@@ -16,6 +18,7 @@ export class KnownWorld {
 
   constructor(private readonly map: GameMap) {
     this.grid = PassGrid.fromMap(map);
+    this.water = PassGrid.waterFromMap(map);
     this.nodeAtTile = new Int32Array(map.size * map.size);
     map.objects.forEach((object, index) => {
       this.nodeAtTile[object.y * map.size + object.x] = index + 1;
@@ -51,15 +54,29 @@ export class KnownWorld {
     return kind === 'deer' ? '' : kind;
   }
 
-  canPlace(kind: number, x: number, y: number, explored: Uint8Array): boolean {
-    return checkPlacement(this.map, this.grid, explored, x, y, buildingType(kind).size) === null;
+  /** owner: you. A gate may also go on one of your own wall segments (it replaces it). */
+  canPlace(kind: number, x: number, y: number, explored: Uint8Array, buildings?: Map<number, BuildingSnapshot>, owner = -1): boolean {
+    if (buildingType(kind).gate && buildings) {
+      const under = buildingAtTile(buildings, x, y);
+      if (under && under.owner === owner && buildingType(under.kind).wall) return true;
+    }
+    if (checkBuildingPlacement(this.map, this.grid, this.water, explored, kind, x, y) !== null) return false;
+    // Farms: near one of your finished Granaries.
+    const near = buildingType(kind).near;
+    if (near && buildings) {
+      const anchors = [...buildings.values()]
+        .filter((b) => b.owner === owner && b.built >= 1000 && buildingType(b.kind).id === near.id)
+        .map((b) => ({ x: b.x, y: b.y, size: buildingType(b.kind).size }));
+      if (nearProblemAmong(anchors, kind, x, y) !== null) return false;
+    }
+    return true;
   }
 
   private rebuildGrid(buildings: Map<number, BuildingSnapshot>): void {
     const grid = PassGrid.fromMap(this.map);
     for (const id of this.gone) {
       const object = this.map.objects[id - 1];
-      if (object) grid.setBlocked(object.x, object.y, false);
+      if (object && objectBlocks(object.kind)) grid.setBlocked(object.x, object.y, false);
     }
     for (const building of buildings.values()) {
       const size = buildingType(building.kind).size;

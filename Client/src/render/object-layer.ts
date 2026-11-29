@@ -21,6 +21,9 @@ const OBJECT_ART: Partial<Record<MapObjectKind, string[]>> = {
   tree: ['tree_pine', 'tree_oak'],
   berries: ['berry_bush'],
   stone: ['stone_outcrop'],
+  gold: ['gold_mine'],
+  iron: ['iron_mine'],
+  fish: ['fish_shoal'],
 };
 
 /** Depletion stage for how much is left (fraction of the starting amount). */
@@ -69,7 +72,36 @@ function makeContexts(): Record<string, GraphicsContext> {
     .poly([-12, -14, -2, -20, 10, -16, 2, -10])
     .fill(0xb4b4b8);
 
-  return { roundTree, pineTree, berries, stone };
+  // Mines: a rock with veins of ore. Gold glints yellow, iron is rusty red-brown.
+  const ore = (rock: number, light: number, vein: number) =>
+    shadow(new GraphicsContext(), 16, 7)
+      .poly([-15, 0, -12, -14, -2, -20, 10, -16, 15, -4, 8, 3, -8, 3])
+      .fill(rock)
+      .poly([-12, -14, -2, -20, 10, -16, 2, -10])
+      .fill(light)
+      .circle(-6, -8, 2.2)
+      .fill(vein)
+      .circle(4, -12, 1.8)
+      .fill(vein)
+      .circle(7, -4, 2)
+      .fill(vein)
+      .circle(-2, -2, 1.6)
+      .fill(vein);
+  const gold = ore(0x7a6a58, 0x9c8c78, 0xf2c94c);
+  const iron = ore(0x6c5a52, 0x8a766c, 0xa0472d);
+
+  // Fish: a few silver backs and ripples on the water (no shadow, it lies flat).
+  const fish = new GraphicsContext()
+    .ellipse(0, 0, 13, 6)
+    .stroke({ color: 0xd8f0ff, width: 1, alpha: 0.5 })
+    .ellipse(-4, -1, 4, 1.6)
+    .fill({ color: 0xc8d8e4, alpha: 0.9 })
+    .ellipse(5, 2, 3.5, 1.4)
+    .fill({ color: 0xc8d8e4, alpha: 0.9 })
+    .ellipse(2, -3, 3, 1.2)
+    .fill({ color: 0xc8d8e4, alpha: 0.9 });
+
+  return { roundTree, pineTree, berries, stone, gold, iron, fish };
 }
 
 interface Placed {
@@ -113,7 +145,8 @@ export class ObjectLayer {
         display = new Graphics(this.contextFor(object.kind, object.x, object.y, map.settings.seed));
       }
       display.position.set(center.x, center.y);
-      display.zIndex = center.y;
+      // Fish lie flat on the water, under everything that floats or stands.
+      display.zIndex = object.kind === 'fish' ? center.y - 1000 : center.y;
       const item = this.add(display, center.x, center.y, object.kind);
       item.artId = artId;
       item.variation = variation;
@@ -179,6 +212,12 @@ export class ObjectLayer {
         return contexts.berries as GraphicsContext;
       case 'stone':
         return contexts.stone as GraphicsContext;
+      case 'gold':
+        return contexts.gold as GraphicsContext;
+      case 'iron':
+        return contexts.iron as GraphicsContext;
+      case 'fish':
+        return contexts.fish as GraphicsContext;
       case 'deer':
         return contexts.berries as GraphicsContext; // Never drawn (see the constructor).
     }

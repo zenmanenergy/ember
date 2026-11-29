@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { CHAT_MAX_LENGTH } from '@ember/shared';
 import type { ServerMessage } from '@ember/shared';
+import { parseClientMessage } from '../src/net/validate';
 import { Room } from '../src/rooms/room';
 import type { Connection } from '../src/net/connection';
 
@@ -114,5 +116,40 @@ describe('room seats and reconnecting', () => {
     expect(room.humanCount).toBe(1);
     expect(lastState(bob)?.players.find((p) => p.isHost)?.name).toBe('Bob');
     room.stop();
+  });
+});
+
+describe('in-game chat', () => {
+  it('relays chat to everyone in the match, but not in the lobby, and limits floods', () => {
+    const room = new Room('ABCD');
+    const alice = fakeConnection('Alice');
+    const bob = fakeConnection('Bob');
+    room.add(alice);
+    room.add(bob);
+    const chats = (c: { sent: ServerMessage[] }) => c.sent.filter((m) => m.t === 'chat');
+
+    room.chat(alice, 'too early');
+    expect(chats(bob).length).toBe(0);
+
+    room.start(alice);
+    room.chat(alice, 'hello');
+    const got = chats(bob)[0];
+    expect(got?.t === 'chat' && got.from === alice.playerId && got.text === 'hello').toBe(true);
+    expect(chats(alice).length).toBe(1); // Your own message comes back too.
+
+    for (let i = 0; i < 10; i++) room.chat(alice, `spam ${i}`);
+    expect(chats(bob).length).toBe(5);
+    room.chat(bob, 'still my turn');
+    expect(chats(alice).length).toBe(6);
+    room.stop();
+  });
+
+  it('cleans chat text: control characters out, length capped, empty dropped', () => {
+    const parsed = parseClientMessage(JSON.stringify({ t: 'chat', text: '  hi\u0000\nthere  ' }));
+    expect(parsed?.t === 'chat' && parsed.text).toBe('hi there');
+    const long = parseClientMessage(JSON.stringify({ t: 'chat', text: 'x'.repeat(500) }));
+    expect(long?.t === 'chat' && long.text.length).toBe(CHAT_MAX_LENGTH);
+    expect(parseClientMessage(JSON.stringify({ t: 'chat', text: '   ' }))).toBe(null);
+    expect(parseClientMessage(JSON.stringify({ t: 'chat', text: 42 }))).toBe(null);
   });
 });

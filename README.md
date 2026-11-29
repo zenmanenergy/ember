@@ -42,25 +42,40 @@ If your connection drops during a game (or you reload the page), the game reconn
 
 ## Controls
 
+The keys follow Empire Earth where Ember has the same thing.
+
 | Input | Action |
 |---|---|
-| Arrow keys, mouse at screen edge, middle mouse drag | Move the camera |
-| Mouse wheel | Zoom |
-| Space | Jump to your Hearth |
+| Mouse at the screen edge, arrow keys, middle mouse drag | Move the camera (edge scrolling works best in full screen) |
+| Mouse wheel, [ and ] | Zoom |
+| Full screen (top bar) or Alt + Enter | Full screen on or off. In Chrome and Edge, hold Esc for 2 seconds to leave |
 | Left click / drag | Select units (drag a box), or click a building |
-| Shift + click / drag | Add to the selection |
-| Double click | Select all your units of that type on screen |
-| Right click | Attack an enemy, hunt a deer, move, gather, build, farm or drop off (whatever is under the cursor); with a building selected, set its rally point |
-| Q W E R T, A D F G H | The panel buttons: build with villagers, train or advance with a building (Shift for 5), use abilities |
-| Drag (placing a Palisade) | Lay a wall from the first tile to the last |
-| Click (after Lightning) | Pick where the lightning strikes (right click or Esc cancels) |
-| S | Stop |
-| Ctrl + 1-9, then 1-9 | Save and select control groups (press twice to jump to it) |
+| Shift or Ctrl + click / drag | Add a unit to the selection, or remove it |
+| Double click a unit | Select all your units of that type in view (Shift adds them to the selection) |
+| Right click | Attack an enemy, hunt a deer, move, gather, fish, build, farm or drop off (whatever is under the cursor); with a building selected, set its rally point |
+| Right click your transport (land units selected) | Board it |
+| Right click land (loaded transport selected) | Sail to the coast there and put everyone ashore (U unloads at the nearest shore) |
+| Panel letters | Each panel button shows its letter (Shift trains 5); M shows the next page when a panel has more than 15 buttons. Villagers build: N Settlement, C Town Center, E House, S Stockpile, G Garden, M Farm, R Granary, B Barracks, A Archery Range, Y Temple, T Tower, W Palisade, Q Stone Wall, D Gate, L Stable, O Hospital, U University, F Fortress, X Siege Factory, K Dock, V Tank Factory, J Airport, Z AA Gun, and the wonders (B Tower of Babylon, Z Temple of Zeus, L Library of Alexandria, R Pharos Lighthouse, C Coliseum, I Ishtar Gates). Town Center: C Villager, D Canine Scout, W and S heroes (up to the War Hero and Field General), N Advance, U Upgrade (Settlement to Town Center to Capitol). Barracks: C sword line, S spear line, J javelin line, B Barbarian, V Viking, T Sampson, Q gun line (Arquebus to Doughboy), A Partisan. Archery Range: R Rock Thrower, L bow line, X Crossbow, A mounted archers, E Elephant Archer, N Hand Cannoneer and Trench Mortar, G Elite Guard, S Sharpshooter and Sniper, M Machine Gun, R Grenade Launcher. Stable: M Horseman and Cataphract, L Bronze Cavalry and Knight, Z Persian Cavalry, E War Elephant, M Cuirassiers, Z Carabineer and Dragoon. Temple: R Priest, O Prophet. Siege Factory: R rams, T stone throwers, catapults and trebuchets, B Ballista, S siege towers, T Basilisk, Serpentine and Howitzer, B Culverin and Bronze Cannon, O Bombard and Artillery, A AT Gun. Tank Factory: L Light Tank, V Heavy Tank, F Flak Halftrack. Airport: F Fighter, G Fighter-Bomber, B Bomber (right-click sends a sortie, Stop sends planes home; with the Airport itself selected, right-click sends every plane parked on it). Dock: F Fishing Boat, T Transport, W War Raft, G Galley, R Frigate, B Battleship, N Submarine, A AA Cruiser. Research buttons take the first free letter of their name. Abilities: R War Cry, B Battle Cry, V Convert, W Shield Wall, L Plague, R Rally |
+| P | Stop |
+| H | Select your Town Center and jump to it (again: the next one) |
+| Space | Jump to the latest attack alert (your Town Center if there's none) |
+| Tab (Shift + Tab adds) | Next idle villager |
+| , (comma; Shift adds) | Next idle soldier |
+| . (period) | Follow the selected unit with the camera (moving the camera stops it) |
+| Ctrl + letter | Select your next building of that kind, using the build letters (Ctrl + B: Warrior Camp, Ctrl + C: Town Center). No Ctrl + W, since that closes the tab; Ctrl + T only works in full screen |
+| Ctrl + 1-9 | Save the selection as a control group |
+| Shift + 1-9 | Add the selection to a control group |
+| 1-9 | Select a control group (press twice to jump to it) |
+| Alt + 1-9 | Select a control group and jump to it |
+| Drag (placing a Palisade or Stone Wall) | Lay a wall from the first tile to the last. A Gate can go in a gap or straight onto one of your wall segments |
+| Click (after Lightning, Convert or Plague) | Pick the spot or the unit (right click or Esc cancels) |
 | Minimap (bottom left) | Left click or drag to look there, right click to send the selected units (or set a rally point) |
 | Unit portraits (selection panel) | Click to select just that unit, Shift + click to drop it, Ctrl + click for all of that type |
 | Esc | Cancel placing a building or picking a spot, or clear the selection |
 | F1 / F2 / F3 / F4 | Tile grid / unit paths / fog on-off (view only) / debug info (frame rate, ping, data rate) |
+| Enter | Chat to everyone in the match: type, then Enter to send or Esc to cancel. While typing, recent messages stay up and the game's keys are off |
 | Resign (top bar) | Give up the match (click twice to confirm) |
+| Results (top bar) | The end-of-match stats again, after Keep watching. Appears once you're out or the match is over |
 
 ## Trying a full 8 player battle
 

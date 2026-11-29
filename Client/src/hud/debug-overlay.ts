@@ -34,11 +34,13 @@ export class DebugOverlay {
     this.help = el(
       'div',
       { class: 'help' },
-      'Left click / drag: select    Right click: move, attack, hunt, gather, build, rally    Double click: all of a type',
+      'Left click / drag: select    Shift or Ctrl + click: add or remove one    Double click: all of a type in view    Right click: order',
       el('br'),
-      'Q W E R T / A D F G H: panel buttons    S: stop    Ctrl+1-9: group    Esc: cancel',
+      'Letters on the panel buttons: build, train, abilities (Shift: 5)    P: stop    H: Town Center    Tab: idle villager    ,: idle soldier    .: follow',
       el('br'),
-      'Arrows / screen edge / middle drag: scroll    Wheel: zoom    Space: your Hearth',
+      'Ctrl + 1-9: save group    Shift + 1-9: add to group    1-9: select (twice or Alt: jump)    Ctrl + letter: your buildings    Esc: cancel',
+      el('br'),
+      'Screen edge / arrows / middle drag: scroll    Wheel or [ ]: zoom    Space: last alert    Enter: chat    Alt + Enter: full screen',
       el('br'),
       'F1: grid    F2: paths    F3: fog (view only)    F4: debug info',
     );

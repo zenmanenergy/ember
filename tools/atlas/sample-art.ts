@@ -73,11 +73,9 @@ const LOOKS: Record<string, Look> = {
   villager: { body: [139, 106, 69], weapon: 'none' },
   club_fighter: { body: [110, 80, 52], weapon: 'club' },
   rock_thrower: { body: [150, 120, 80], weapon: 'rock' },
-  runner: { body: [170, 130, 90], weapon: 'none' },
   spear_fighter: { body: [120, 90, 60], weapon: 'spear' },
-  axe_warrior: { body: [100, 75, 50], weapon: 'axe' },
-  bow_hunter: { body: [122, 90, 58], weapon: 'bow' },
-  shaman: { body: [94, 74, 58], weapon: 'staff' },
+  bowman: { body: [122, 90, 58], weapon: 'bow' },
+  priest: { body: [94, 74, 58], weapon: 'staff' },
   chieftain: { body: [74, 50, 32], weapon: 'club', big: true },
 };
 
@@ -332,7 +330,7 @@ export async function writeSampleArt(dir: string): Promise<number> {
     await save(image, path.join(dir, file));
     count++;
   };
-  for (const id of ['villager', 'club_fighter', 'rock_thrower', 'bow_hunter']) {
+  for (const id of ['villager', 'club_fighter', 'rock_thrower', 'bowman']) {
     const spec = CHARACTERS[id];
     const look = LOOKS[id];
     if (!spec || !look) continue;

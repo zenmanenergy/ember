@@ -109,3 +109,167 @@ Each stage ends with something playable or testable.
 - EMBER_STRESS=1 on a test server starts every player of the next match at full population, to check frame rates with 1,200 units in a real browser
 - 8 player games: the top bar shows players as color chips (names on hover) so it fits; off-screen units skip animation work on the client
 - F4 overlay shows the data rate received from the server
+
+## After stage 8: selecting and pathing fixes
+
+- Clicking a unit: the clickable area now covers the whole body (head to feet, a little wider than the figure, taller for heroes), instead of a small circle around the waist, so clicks on a head or shoulder no longer land on the ground. When zoomed out it never gets smaller than 16 × 18 pixels, and a left click up to 10 pixels off still picks the nearest unit. Right-click orders only allow 3 pixels, so a move next to an enemy doesn't turn into an attack. Drag boxes select a unit if they touch any part of it
+- Units getting stuck, found by watching AI matches for units under orders that barely moved in 8 s (7 seeds, 4 players, 12-15 minutes each). Before: about 190 stalls and 140 give-ups in 3 matches. After: none in 6 of the 7 matches, and 4 short ones in the last (ten hunters queuing for one deer in a dead-end nook)
+  - Crowds pushed units through the diagonal gap between two trees into a sealed pocket they could never leave. Collisions no longer push a unit into a different connected area, and units already in a pocket hop out
+  - Villagers walking opposite ways through the same gap pushed nose to nose forever. Moving units now keep right when they bump into someone ahead
+  - Several units heading for the same path corner shoved each other around it without ever touching it. A corner now counts as reached when close and the next stretch is clear
+  - The stuck check measured movement, so units jiggling in place never counted as stuck. It now measures progress toward the next waypoint
+  - Units sent to the same spot circled it; a plain move now stops when its spot is taken
+- Gathering is a bit faster as a side effect (the 90 s wood test went from 60 to 90 wood with 3 villagers)
+- Same tick budget (stress test p99 8.2 ms), replays still match, and four new tests, each of which fails on the old code
+- Double click a unit to select all your units of that type in view, and Shift adds them to what's selected. The game now detects double clicks itself (two clicks within 450 ms on the same unit, or within 14 pixels), because the browser's double click is dropped on Windows if the mouse moves more than about 4 pixels between clicks. "In view" leaves out units hidden under the top bar, minimap or panels
+
+## After stage 8: Empire Earth keys and full screen
+
+- Full screen: a Full screen button in the top bar, or Alt + Enter. In Chrome and Edge the keyboard is locked while in full screen, so Esc and Ctrl shortcuts reach the game instead of the browser (hold Esc for 2 seconds to leave). Edge scrolling uses a 4 pixel strip in full screen (12 pixels in a window) and works over the HUD too, so moving the mouse against any screen edge scrolls, as in Empire Earth. Browser full screen from F11 counts too
+- Panel buttons use a letter from the name, as in Empire Earth (B for the Warrior Camp, like EE's Barracks; E for the Hut, like EE's House), instead of the Q W E R T / A D F G H grid. Each button shows its letter. The letters live in Client/src/input/hotkey-map.ts; a new button with no letter there gets the first free letter of its name
+- New global keys: P stop (was S), H Hearth, Space latest attack alert, Tab idle villager, comma idle soldier, period follow the selected unit, [ and ] zoom, Ctrl + letter selects your buildings of that kind
+- Control groups: Shift + 1-9 adds to a group and Alt + 1-9 selects and jumps to it
+- Ctrl + click now adds or removes one unit (as in Empire Earth) instead of selecting all of a type; double click still does that
+- Not done yet: attack-move, patrol, stances, Delete to kill a unit and flares
+
+## After stage 8: in-game chat and end-of-match stats
+
+- Chat: Enter opens a box above the bottom panel, Enter sends to everyone in the match (players who are out can still talk), Esc cancels. New messages show in the sender's color for 10 seconds and fade; while typing, the last 50 stay up. Keys typed into the box never reach the game. The server strips control characters, caps messages at 200 characters, drops empty ones, allows 5 messages per 5 seconds per player and ignores chat in the lobby. Messages are shown as plain text, never HTML. "X is out of the game" lines also show there
+- Stats screen, laid out like Empire Earth's, on the Victory or Defeated screen. Tabs:
+  - Summary: result (Winner, Out at m:ss, Lost) and a score in four parts. Military is 10 per kill, 25 per building razed and 2 per animal hunted. Economy is 1 per 10 resources gathered. Epoch is 300 per era reached. Society is 20 per building and 5 per unit trained. Like EE's, the weightings only rank players against each other
+  - Military: kills, losses, kills per loss, buildings razed and lost, peak army, and each soldier type trained
+  - Economy: food, wood and stone gathered, total, animals hunted, villagers trained, peak villagers
+  - Society: buildings finished by kind, units trained
+  - Epochs: when each player reached each era
+  - Timeline: a line graph of army, villagers, all units or resources gathered, one line per player in their color, sampled every 10 seconds
+- The best value in each column is highlighted, unless everyone ties
+- A player who is out sees the stats so far right away while the others play on, and the final stats replace them when the match ends. Keep watching closes the screen; the Results button in the top bar brings it back
+- The simulation counts the totals itself (Shared/src/sim/stats.ts), so they are exact: in a 25 minute 3-AI test match, kills, losses and deaths all came to 154, and buildings razed equal buildings lost. The server adds the timeline (Server/src/match-stats.ts). A one hour 8-player match sends about 30 KB of stats once, at the end
+- Protocol version 9: old clients are asked to refresh
+
+## After stage 8: Empire Earth damage types
+
+- Attacks now have a damage type (shock, pierce or arrow), units have armor against each type and a class, and attacks have +50% bonuses against some classes. Damage per hit = damage × bonus − armor for that type, at least 1. This is Empire Earth's system: every number in EE's Stone Age damage table fits it (for example their Spearman does 15 × 1.5 = 22 to a Clubman and 15 × 1.5 − 2 = 20 to a Rock Thrower)
+- Units with an EE counterpart take EE's numbers, scaled the same for all (health × 0.5, damage and armor × 0.75, 2 s between hits), so the counters match EE. See docs/style-guide.md, "Damage types", for the full table
+- In 8 against 8 fights on open ground, every counter holds: spears beat club fighters, axe warriors, rock throwers and runners; bow hunters beat spears; club fighters, axe warriors and rock throwers beat bow hunters. Rock thrower against bow hunter is nearly even, as in EE
+- Unit cards show the damage type, armor by type, and who each unit is strong and weak against
+- The AI's army mix is unchanged. In AI vs AI test matches the Normal AI beat the Hard AI in 3 of 3 seeds, but it also won 2 of 3 on the old numbers, so that weakness is older than this change
+
+
+## After stage 8: four more ages, walls, new units and abilities, counter-picking AI
+
+- Four more eras after the Stone era, advanced at the Hearth as before:
+
+  | Era | Cost (food / wood / stone) | Advance time |
+  |---|---|---|
+  | Copper | 700 / 500 / 350 | 75 s |
+  | Bronze | 1000 / 700 / 500 | 90 s |
+  | Dark | 1300 / 900 / 650 | 100 s |
+  | Middle | 1600 / 1100 / 800 | 110 s |
+
+- Gold and iron were left out at this point: stone stood in for metal (added in the next update)
+- New Stone era units: Slinger (cheap ranged, good against archers and throwers), Brute (smashes buildings, EE's Sampson role) and War Dog (fastest unit, long sight, hunts villagers and priests)
+- 27 units from Copper to Middle, including horsemen, lancers, mounted archers, war elephants, rams, catapults and trebuchets. New classes: cavalry, lancer, horse_archer, elephant and siege. The Bronze era brings EE's mounted triangle: horsemen beat archers, spears beat horsemen, archers beat spears
+- Upgrade lines: a new era turns your old units into their upgrade (Club Fighter to Mace Fighter to Short Sword to Long Sword, and so on) and keeps each unit's share of health. Queued units come out upgraded; cancelling refunds what you paid. Outdated units leave the train buttons
+- Walls: the Stone Wall (900 health, 10 stone a segment, drag a line like the Palisade) and the Gate. A gate goes in a gap or straight onto one of your own wall segments, which it replaces. Your units walk through it; enemies can't
+- New buildings: Stable (Copper), Healing House (Copper, heals hurt units within 6 tiles) and Siege Workshop (Bronze)
+- Watchtowers get 35% more damage for each era after the one they were built for
+- New abilities:
+  - Priest, Convert: an enemy unit nearby joins your side. Heroes can't be converted. Counted in the stats as converted for you and lost for them
+  - General (Bronze hero), Shield Wall: your units within 6 tiles get +3 armor against everything for 15 s
+  - Prophet, Plague: enemies in a circle lose 3 health a second for a while, armor or not
+  - King (Middle hero), Rally: your units within 6 tiles get back half their health at once
+- Rams and heavy rams attack only buildings; catapults and trebuchets hurt everything within a small radius of where the stone lands, at half damage for everyone but the target
+- The AI now counter-picks. It remembers the enemy units it has seen (fading with a 90 s half-life) and trains in proportion to how well each unit it can make does against that army, using the same damage rules as the game. It also builds every kind of military building, trains priests, heroes and siege, brings healers and rams with its attack waves, and uses every ability. Easy stops at the Copper era
+- In AI vs AI test matches (seeds 3, 7, 11, 21, 33, 45), Hard beat Normal in 5 of 6, in 22 to 43 minutes, with both sides reaching the Bronze to Middle eras
+- The results screen's Military tab has a Converted column
+- Protocol version 10: old clients are asked to refresh
+
+## After stage 8: gold, iron and ships
+
+- Two new resources, gold and iron, shown in the top bar. Villagers mine them (gold 0.5 a second, iron 0.45) from gold and iron deposits (300 each at first, raised to 800 each in stage 19 so a long game can pay for all ten eras), up to 4 villagers at a time, and drop them off at the Hearth or a Stockpile
+- Every start has a gold deposit and an iron deposit near the Hearth. More are scattered over rocky ground, with a few clusters in the open
+- Costs now use them. Metal weapons take iron instead of stone, bows and priests take gold, riders take gold and iron, heroes take both. Advancing costs:
+
+  | Era | Food | Wood | Stone | Gold | Iron | Time |
+  |---|---|---|---|---|---|---|
+  | Stone | 400 | 300 | 200 | - | - | 60 s |
+  | Copper | 700 | 500 | 300 | 150 | - | 75 s |
+  | Bronze | 1000 | 600 | 400 | 300 | 150 | 90 s |
+  | Dark | 1300 | 800 | 500 | 450 | 300 | 100 s |
+  | Middle | 1600 | 1000 | 600 | 600 | 450 | 110 s |
+
+- Every map now has a lake in the middle (13% of the map's width across), with fish shoals (225 food, 2 boats at a time) on its deep water. Small ponds elsewhere are rarer than before
+- The Dock (Stone era, 150 wood, 3 × 3): goes only on the coast of a lake with at least 40 tiles of water. It trains every ship and takes in the fishing catch. Ships come out onto the water
+- Ships:
+
+  | Ship | Era | Cost | Health | Attack |
+  |---|---|---|---|---|
+  | Fishing Boat | Stone | 60 wood | 60 | none. Fishes 1 food a second, carries 20 |
+  | Transport | Copper | 125 wood | 160 | none. Carries 10 land units |
+  | Galley | Copper | 110 wood, 30 gold | 150 | arrows 9, range 6.5 |
+  | Trireme | Bronze | 120 wood, 40 iron | 180 | ram 20 (shock), melee |
+  | Catapult Ship | Dark | 180 wood, 60 iron | 140 | stone 30, range 9, splash, ×3 against buildings |
+  | War Galley | Middle | 120 wood, 40 gold | 200 | arrows 12, range 7 (upgrades the Galley) |
+
+- The ships' rock-paper-scissors: galleys beat triremes, triremes beat catapult ships and boats, catapult ships beat galleys
+- Land and water: melee soldiers can't hit ships and rams can't hit land units, but anything with range shoots across the shore both ways. Ships and land units don't push each other
+- Transports: right-click your transport with land units selected to board (they walk to it). Right-click land with a loaded transport to sail to the nearest coast there and put everyone ashore, or press Unload (U) to land at the nearest shore. A sunk transport takes everyone aboard down with it. Units aboard still count toward population
+- Hotkeys: Dock K; at the Dock, Fishing Boat F, Transport T, Galley and War Galley G, Trireme R, Catapult Ship C
+- The AI builds a Dock on its nearest coast once it has 14 villagers, keeps 2 (Easy), 3 (Normal) or 5 (Hard) fishing boats, mines gold and iron by era, and rebuilds a lost Dock. Normal and Hard build warships once they see enemy ships (up to 4 and 8), counter-picking them with the same formula as the army, and send them after enemy ships on the same water
+- The results screen's Economy tab has Gold and Iron columns
+- Protocol version 11: old clients are asked to refresh
+
+## After stage 8: farms, town centers, research, wonders, and units matched to Empire Earth
+
+- Farms as in EE: from the Copper era, a Granary (125 wood) and Farms (50 wood, 2 × 2) placed near it. Gardens already built keep working; new ones can't be built after the Copper era
+- Several town centers: a Settlement (125 wood, 25 stone, houses 5) can go anywhere and is a drop-off for everything. Upgrade it to a Town Center (houses 20), then the Town Center to a Capitol (houses 30, Bronze era). Town Centers and Capitols research and advance eras; a Settlement can't. Stone, gold and iron dropped at a Town Center count 20% more, at a Capitol 40%
+- Research, 292 techs in all:
+  - Unit lines upgrade by research instead of by era, as in EE (Clubman to Maceman to Short Sword to Long Sword and so on). Upgrading changes every unit of the line in the field, and the old unit can no longer be trained
+  - Unit improvements (health, attack, speed, range), up to 5 per unit
+  - Building techs: gathering boosts, tower and wall upgrades, Hospital, Temple and University techs, Fortress techs, dock techs
+  - Heroes upgrade by era (Chieftain to King, General to Marshal)
+- Wonders, from the Bronze era (800 stone, 600 gold, 400 iron, 3000 health, 4 × 4), each with its EE power:
+  - Tower of Babylon: converts every enemy unit in a circle
+  - Temple of Zeus: your units regain 1% of their health a second
+  - Library of Alexandria: shows every enemy building
+  - Pharos Lighthouse: shows all water
+  - Coliseum: +25% population for you, -10% for enemies
+  - Ishtar Gates: double health for your walls, gates and towers
+- Wonder victory: a wonder standing for 10 minutes wins the game. The top bar counts it down for everyone
+- Units match EE's roster up to the Middle Ages with EE's stats, scaled the same way for every unit (health × 0.5, damage and armor × 0.75, speed × 0.12, ranged range + 3, training time × 0.5, EE's costs and population). New: Canine Scout (detects Vikings), Sampson, Stone Thrower, Siege Tower and Heavy Siege Tower, Elephant Archer, Barbarian, Viking (stealthy), Persian Cavalry, Ballista, Marshal (Battle Cry: enemy damage -40%), and EE's ships (War Raft, then galleys, frigates and battleships in three steps). Battleships aim at the ground and miss what moves
+- Units EE retires with no newer version can't be trained once their age has passed (units in the field stay): Rock Thrower from the Copper age, Sampson from the Bronze age, War Elephant and Elephant Archer from the Middle Ages. Line units go away when their upgrade is researched
+- Removed (no EE counterpart): Runner, Axe Warrior, Bow Hunter, Shaman, Trireme, Catapult Ship and War Galley
+- Damage per hit now uses EE's own unit-against-unit tables (Shared/src/data/units/matchups.ts): all 538 pairs EE tables from the Stone to the Middle Ages hit exactly EE's damage × 0.75. Pairs EE never tables keep the class bonuses. tools/ee-check/compare.ts checks the data against EE
+- Starting resources: 200 food, 250 wood, 100 stone, 50 gold, 50 iron
+- The panel shows 15 buttons at a time; M shows the next page. U upgrades a town building
+- AI: researches unit upgrades, economy techs and improvements (Easy only unit upgrades), builds a Granary and Farms from the Copper era, puts more villagers on gold and iron from the Copper era, and scouts with the Canine Scout. A wave that gives up on a target it can't reach now tries it again after a minute (it used to skip it for good, which could leave a beaten tribe's last building standing)
+- Protocol version 12: research and wonder timer messages, building health in snapshots
+
+## After stage 8: the Renaissance to World War I, and planes
+
+- Four more ages, to ten in all: Renaissance (7), Imperial (8), Industrial (9) and World War I (10). Their costs and research times are estimates that continue the climb of the earlier ages
+- 50 more units, matched to EE's roster and stats from the Renaissance to WW1 with the same scaling as the earlier units. Branded EE units have generic names (for example the Arquebus, Musketeer, Grenadier, Doughboy, Machine Gun, Light and Heavy Tank, AT Gun, Howitzer, Fighter, Fighter-Bomber, Bomber, Ship of the Line, Ironclad, Dreadnought, Submarine and AA Cruiser)
+- A new damage type, gun, for firearms. Units have armor against it (EE's "missile" armor is counted as pierce)
+- EE's unit-against-unit tables for epochs 7 to 10, planes against anti-aircraft, and the later ships are in matchups.ts. tools/ee-check/compare.ts checks 1,149 pairs and none are more than 20% off
+- Lines retire as in EE: once a later unit in a line can be trained, the earlier ones go (for example the Crossbowman goes in the Imperial age)
+- New buildings in WW1:
+  - Tank Factory (V): tanks and the Flak Halftrack
+  - Airport (J, 4 × 4): trains and rearms planes
+  - AA Gun (Z): a 1-tile gun that only shoots planes
+- Planes fly sorties, as in EE:
+  - A plane waits parked on its Airport. Right-click a spot or a target to send it
+  - Or select the Airport and right-click a spot or an enemy: every plane parked there goes (ones still rearming take off when ready)
+  - It attacks until it runs out of ammo, or its fuel runs low, then flies home, lands and rearms
+  - If its Airport is destroyed, it flies to another one or crashes when its fuel runs out. Planes parked on an Airport die with it
+  - Only anti-aircraft can hit planes in the air: the Fighter, Fighter-Bomber, Flak Halftrack, AA Gun, AA Cruiser and towers. Parked planes can't be hit at all
+  - The panel shows fuel in the air and rearming time on the ground. Stop sends a plane home
+- New hero steps: Conqueror and Grand Marshal (Imperial), War Hero and Field General (WW1)
+- Tower techs for the Imperial and Industrial ages
+- Gold and iron deposits hold 800 each (they held 300), so a long game can pay for all ten ages
+- AI: goes up to WW1 on Normal and Hard. It builds a Tank Factory and an Airport and keeps a few planes:
+  - Bombers and Fighter-Bombers go after enemies at its base, then the building its wave is headed for
+  - Fighters chase enemy planes
+  - It adds AA Guns and Flak once it has seen enemy planes
+  - It now gathers gold and iron from farther away, with Stockpiles next to them
+- Protocol version 13: flying and parked unit flags, and bullet, shell and bomb projectiles

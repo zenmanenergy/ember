@@ -11,12 +11,13 @@
 
 import { Container, Graphics, GraphicsContext } from 'pixi.js';
 import { NATURE, unitType } from '@ember/shared';
-import type { MatchPlayer } from '@ember/shared';
+import type { MatchPlayer, UnitClass } from '@ember/shared';
 import type { Death, UnitView } from '../net/snapshot-store';
 import { healthColor } from './health';
 import { shade } from '../assets/placeholder-colors';
 import { TILE_HEIGHT, TILE_WIDTH, worldToScene } from './iso';
 import { TeamSprite } from './team-sprite';
+import { drawLaterFigure } from './later-figures';
 import type { Art, Clip } from '../assets/art';
 import type { ViewRect } from './camera';
 
@@ -31,9 +32,44 @@ const DEER_DARK = 0x6b4222;
 const CORPSE_MS = 5000;
 const HEALTH_BAR_WIDTH = 22;
 
-/** Screen point (relative to the feet) used for clicking on a unit. */
-export const UNIT_HIT_OFFSET_Y = -12;
-export const UNIT_HIT_RADIUS = 13;
+/**
+ * Clickable box around a placeholder figure, in scene pixels relative to the
+ * feet: from a little below the feet to just above the head, and this wide
+ * either side. Covers the whole body, not just the middle of it.
+ */
+const FIGURE_HIT_TOP = 34;
+const FIGURE_HIT_HALF_WIDTH = 10;
+const HERO_HIT_TOP = 48;
+/** Placeholder figure height and half width by unit class, where bigger than a person on foot. */
+const PLACEHOLDER_SIZE: Partial<Record<UnitClass, [top: number, halfWidth: number]>> = {
+  cavalry: [38, 14],
+  lancer: [38, 14],
+  horse_archer: [36, 16],
+  elephant: [50, 22],
+  siege: [36, 18],
+  tank: [32, 26],
+  aircraft: [28, 24],
+  submarine: [20, 24],
+};
+/** Planes in the air are drawn this high above their shadow (scene pixels). */
+const FLIGHT_HEIGHT = 56;
+/** Parked planes are drawn smaller, so several fit on an Airport. */
+const PARKED_SCALE = 0.7;
+/** Planes in the air are drawn over everything on the ground. */
+const AIR_Z = 5_000_000;
+/** Drawn art: the box covers this fraction of the frame's width. */
+const ART_HIT_WIDTH_FRACTION = 0.45;
+
+/** A drawn unit's position and clickable box, in scene pixels (box measured from the feet). */
+export interface UnitHitBox {
+  id: number;
+  x: number;
+  y: number;
+  /** How far the box reaches above the feet. */
+  top: number;
+  /** Half the box's width. */
+  halfWidth: number;
+}
 
 /** Directions 5 (nw), 6 (w) and 7 (sw) face left. */
 function facesWest(dir: number): boolean {
@@ -73,15 +109,6 @@ function figure(kind: string, team: number): GraphicsContext {
       g.circle(7, -30, 3).fill(0x9a9a9e); // rock
       g.rect(-8, -16, 4, 5).fill(0x7a5a38); // pouch
       break;
-    case 'runner':
-      g.moveTo(-1, -10).lineTo(-6, -2).lineTo(-4, 0).moveTo(1, -10).lineTo(5, -4).lineTo(8, -5).stroke({
-        width: 2,
-        color: SKIN,
-      });
-      g.poly([-4, -10, 4, -10, 5, -21, -3, -21]).fill(team);
-      head(-25);
-      g.moveTo(-3, -19).lineTo(-7, -14).moveTo(4, -19).lineTo(8, -23).stroke({ width: 2, color: SKIN });
-      break;
     case 'spear_fighter':
       legs(1.5);
       g.poly([-5, -10, 5, -10, 4, -23, -4, -23]).fill(HIDE);
@@ -91,38 +118,6 @@ function figure(kind: string, team: number): GraphicsContext {
       g.moveTo(3, -18).lineTo(8, -16).stroke({ width: 2, color: SKIN });
       g.moveTo(-2, -2).lineTo(14, -40).stroke({ width: 2, color: WOOD }); // spear shaft
       g.poly([14, -40, 12, -46, 17, -42]).fill(0x5a5a62); // flint tip
-      break;
-    case 'axe_warrior':
-      legs(2.5);
-      g.poly([-7, -10, 7, -10, 6, -24, -6, -24]).fill(HIDE);
-      g.poly([-7, -24, -2, -24, -2, -21, -7, -21]).fill(0xe8dcc0).poly([2, -24, 7, -24, 7, -21, 2, -21]).fill(0xe8dcc0); // bone plates
-      g.moveTo(-5, -17).lineTo(5, -13).stroke({ width: 2, color: team }); // war paint
-      head(-28);
-      g.rect(-4, -32, 8, 2).fill(team);
-      g.moveTo(5, -20).lineTo(10, -16).stroke({ width: 3, color: SKIN });
-      g.moveTo(9, -13).lineTo(12, -34).stroke({ width: 3, color: WOOD }); // haft
-      g.poly([10, -36, 19, -38, 20, -28, 12, -30]).fill(0x7a7a82); // stone head
-      break;
-    case 'bow_hunter':
-      legs(1.5);
-      g.poly([-5, -10, 5, -10, 4, -22, -4, -22]).fill(0x7a5a3a);
-      g.rect(-9, -26, 4, 13).fill(0x6b4526); // quiver
-      g.moveTo(-8, -26).lineTo(-9, -30).moveTo(-6, -26).lineTo(-6, -31).stroke({ width: 1, color: 0xe8e0d0 });
-      g.rect(3, -19, 3, 3).fill(team); // arm band
-      head(-26);
-      g.rect(-4, -30, 8, 2).fill(team);
-      g.moveTo(9, -34).quadraticCurveTo(16, -20, 9, -6).stroke({ width: 2, color: WOOD }); // bow
-      g.moveTo(9, -34).lineTo(9, -6).stroke({ width: 1, color: 0xd8d0c0 });
-      break;
-    case 'shaman':
-      g.poly([-7, 0, 7, 0, 4, -24, -4, -24]).fill(0x5e4a3a); // long robe
-      g.poly([-7, 0, -3, 0, -3, -6, -7, -4]).fill(team); // cords
-      head(-28);
-      g.moveTo(-3, -31).lineTo(-8, -38).lineTo(-11, -36).moveTo(3, -31).lineTo(8, -38).lineTo(11, -36).stroke({ width: 1.5, color: 0xd8c8a8 }); // antlers
-      g.moveTo(-1, -27).lineTo(1, -24).stroke({ width: 1.5, color: team }); // face paint
-      g.moveTo(9, 0).lineTo(9, -38).stroke({ width: 2, color: WOOD }); // staff
-      g.circle(9, -40, 3).fill({ color: 0xbfe6ff, alpha: 0.9 });
-      g.moveTo(9, -36).lineTo(13, -30).stroke({ width: 1.5, color: team });
       break;
     case 'chieftain':
       g.moveTo(-3, -12).lineTo(-6, 0).moveTo(3, -12).lineTo(6, 0).stroke({ width: 3.5, color: SKIN });
@@ -150,14 +145,14 @@ function figure(kind: string, team: number): GraphicsContext {
       g.ellipse(-2, -1, 5, 1.5).fill({ color: 0x7a1010, alpha: 0.7 });
       break;
     default:
-      g.circle(0, -12, 8).fill(team);
+      if (!drawLaterFigure(g, kind, team)) g.circle(0, -12, 8).fill(team);
   }
   return g;
 }
 
-const CARRY_COLORS: Record<string, number> = { food: 0xc8283c, wood: 0x8a5a2e, stone: 0xa0a0a6 };
+const CARRY_COLORS: Record<string, number> = { food: 0xc8283c, wood: 0x8a5a2e, stone: 0xa0a0a6, gold: 0xe8c040, iron: 0x5a6070 };
 /** What a working villager is doing, by what it carries. */
-const WORK_ANIMS: Record<string, string> = { wood: 'chop', stone: 'mine', food: 'forage' };
+const WORK_ANIMS: Record<string, string> = { wood: 'chop', stone: 'mine', gold: 'mine', iron: 'mine', food: 'forage' };
 
 /** Local effects the unit layer asks for (dust when setting off, sparks on melee hits). */
 export type UnitEffect = (id: 'dust_puff' | 'hit_spark', sceneX: number, sceneY: number) => void;
@@ -177,6 +172,15 @@ interface UnitSprite {
   root: Container;
   /** War cry: a fiery ring at the feet. */
   glow: Graphics;
+  /** Shield wall: a blue ring at the feet. */
+  shield: Graphics;
+  /** Plague: a green cloud over the head. */
+  sick: Graphics;
+  /** Planes in the air: their shadow on the ground. */
+  shadow: Graphics;
+  /** What it was drawn as: redrawn if either changes. */
+  kind: number;
+  owner: number;
   /** The placeholder figure, or the animated sprite's container. */
   body: Container;
   animated: Animated | null;
@@ -192,6 +196,9 @@ interface UnitSprite {
   lastCooldown: number;
   /** Seconds until the next melee hit spark. */
   swing: number;
+  /** Clickable box size (see UnitHitBox). */
+  hitTop: number;
+  hitHalfWidth: number;
 }
 
 interface Corpse {
@@ -215,6 +222,14 @@ export class UnitLayer {
     .fill({ color: 0xff8a20, alpha: 0.35 })
     .ellipse(0, 0, 13, 6.5)
     .stroke({ width: 2, color: 0xffc040 });
+  private readonly shieldContext = new GraphicsContext()
+    .ellipse(0, 0, 15, 7.5)
+    .stroke({ width: 2.5, color: 0x5aa8ff, alpha: 0.9 });
+  private readonly sickContext = new GraphicsContext()
+    .ellipse(-5, -30, 6, 4)
+    .fill({ color: 0x7ab83a, alpha: 0.7 })
+    .ellipse(5, -36, 5, 3.5)
+    .fill({ color: 0x9ad04a, alpha: 0.6 });
   private readonly natureRingContext = new GraphicsContext()
     .ellipse(0, 0, 12, 6)
     .stroke({ width: 2, color: 0xf0e070, alpha: 0.95 });
@@ -235,10 +250,12 @@ export class UnitLayer {
     for (const player of players) this.colors.set(player.id, player.color);
   }
 
-  /** Screen-space positions of drawn units, for click and box selection. */
-  positions(): Iterable<{ id: number; x: number; y: number }> {
-    const list: Array<{ id: number; x: number; y: number }> = [];
-    for (const [id, sprite] of this.sprites) list.push({ id, x: sprite.x, y: sprite.y });
+  /** Where each drawn unit is and how big its clickable box is, for click and box selection. */
+  positions(): Iterable<UnitHitBox> {
+    const list: UnitHitBox[] = [];
+    for (const [id, sprite] of this.sprites) {
+      list.push({ id, x: sprite.x, y: sprite.y, top: sprite.hitTop, halfWidth: sprite.hitHalfWidth });
+    }
     return list;
   }
 
@@ -249,17 +266,22 @@ export class UnitLayer {
     for (const [id, sprite] of this.sprites) {
       const unit = units.get(id);
       // A deer that was just killed is redrawn as a carcass.
-      if (!unit || unit.carcass !== sprite.carcass) this.remove(id, sprite);
+      // Redrawn when a deer becomes a carcass, a priest converts it, or a new era upgrades it.
+      if (!unit || unit.carcass !== sprite.carcass || unit.kind !== sprite.kind || unit.owner !== sprite.owner) this.remove(id, sprite);
     }
 
     for (const unit of units.values()) {
       let sprite = this.sprites.get(unit.id);
       if (!sprite) sprite = this.create(unit);
       const scene = worldToScene(unit.x, unit.y);
+      // Planes in the air fly high over their shadow; parked ones sit small on the Airport.
+      const lift = unit.flying ? FLIGHT_HEIGHT : 0;
       sprite.x = scene.x;
-      sprite.y = scene.y;
-      sprite.root.position.set(scene.x, scene.y);
-      sprite.root.zIndex = scene.y;
+      sprite.y = scene.y - lift;
+      sprite.root.position.set(scene.x, scene.y - lift);
+      sprite.root.zIndex = unit.flying ? AIR_Z + scene.y : unit.parked ? scene.y + 200 : scene.y;
+      sprite.root.scale.set(unit.parked ? PARKED_SCALE : 1);
+      sprite.shadow.visible = unit.flying;
       const onScreen = scene.x >= view.left && scene.x <= view.right && scene.y >= view.top && scene.y <= view.bottom;
       sprite.root.visible = onScreen;
       if (!onScreen) {
@@ -279,6 +301,9 @@ export class UnitLayer {
       sprite.ring.visible = selected;
       sprite.glow.visible = unit.buffed;
       if (unit.buffed) sprite.glow.alpha = 0.55 + Math.sin(this.time * 10 + unit.id) * 0.25;
+      sprite.shield.visible = unit.shielded;
+      sprite.sick.visible = unit.plagued;
+      if (unit.plagued) sprite.sick.alpha = 0.5 + Math.sin(this.time * 4 + unit.id) * 0.25;
       this.drawHealth(sprite, unit, selected);
     }
 
@@ -333,10 +358,12 @@ export class UnitLayer {
 
   private chooseAnim(animated: Animated, unit: UnitView): string {
     if (unit.carcass) return 'carcass';
-    if (unit.moving) return unit.carry > 0 && unit.carryType ? 'carry-walk' : 'walk';
+    const type = unitType(unit.kind);
+    // Ships have no loaded look: a full fishing boat sails like an empty one.
+    if (unit.moving) return unit.carry > 0 && unit.carryType && !type.naval ? 'carry-walk' : 'walk';
     if (this.time < animated.castUntil) return 'cast';
     if (unit.fighting) return 'attack';
-    if (unit.working) return unitType(unit.kind).builds ? (WORK_ANIMS[unit.carryType ?? ''] ?? 'build') : 'attack';
+    if (unit.working) return type.builds ? (WORK_ANIMS[unit.carryType ?? ''] ?? 'build') : type.gather ? 'forage' : 'attack';
     return 'idle';
   }
 
@@ -435,6 +462,8 @@ export class UnitLayer {
     this.enemyRingContext.destroy();
     this.natureRingContext.destroy();
     this.glowContext.destroy();
+    this.shieldContext.destroy();
+    this.sickContext.destroy();
     for (const corpse of this.corpses) corpse.body.destroy({ children: true });
     this.corpses.length = 0;
   }
@@ -460,6 +489,9 @@ export class UnitLayer {
     let body: Container;
     let animated: Animated | null = null;
     let healthY = -41;
+    // Heroes are drawn taller than everyone else.
+    let hitTop = unitType(unit.kind).hero ? HERO_HIT_TOP : FIGURE_HIT_TOP;
+    let hitHalfWidth = FIGURE_HIT_HALF_WIDTH;
     if (this.art.hasUnit(typeId) && this.art.clip(typeId, unit.carcass ? 'carcass' : 'idle', unit.dir)) {
       const sprite = new TeamSprite(nature ? null : color);
       animated = { sprite, id: typeId, anim: '', time: 0, castUntil: 0 };
@@ -467,23 +499,53 @@ export class UnitLayer {
       // The bar sits just above the top of the canvas the art was drawn on.
       const clip = this.art.clip(typeId, 'idle', 0);
       const height = clip?.textures[0]?.height ?? 64;
+      const width = clip?.textures[0]?.width ?? 64;
       healthY = -Math.round(this.art.unitAnchor(typeId)[1] * height * 0.85) - 2;
+      hitTop = Math.max(FIGURE_HIT_TOP * 0.6, -healthY - 2);
+      hitHalfWidth = Math.max(FIGURE_HIT_HALF_WIDTH * 0.6, (width * ART_HIT_WIDTH_FRACTION) / 2);
     } else {
       body = new Graphics(this.contextFor(typeId + (unit.carcass ? '_carcass' : ''), color));
+      // Animals are longer than they are tall, and a carcass lies flat.
+      if (unit.carcass) {
+        hitTop = 12;
+        hitHalfWidth = 14;
+      } else if (nature) {
+        hitTop = 26;
+        hitHalfWidth = 14;
+      } else {
+        // Riders, elephants and siege engines are bigger than people on foot.
+        const size = PLACEHOLDER_SIZE[unitType(unit.kind).class];
+        if (size) {
+          hitTop = size[0];
+          hitHalfWidth = size[1];
+          healthY = -size[0] - 6;
+        }
+      }
     }
     const load = new Graphics();
     const health = new Graphics();
     health.y = healthY;
     const glow = new Graphics(this.glowContext);
     glow.visible = false;
-    root.addChild(glow, ring);
+    const shield = new Graphics(this.shieldContext);
+    shield.visible = false;
+    const sick = new Graphics(this.sickContext);
+    sick.visible = false;
+    const shadow = new Graphics().ellipse(0, FLIGHT_HEIGHT, 14, 5).fill({ color: 0x000000, alpha: 0.28 });
+    shadow.visible = false;
+    root.addChild(shadow, glow, shield, ring);
     // A thin team-colored base so ownership reads even when zoomed out (not for wild animals).
     if (!nature) root.addChild(new Graphics().ellipse(0, 0, 7, 3.5).stroke({ width: 1.5, color: shade(color, 0.8), alpha: 0.8 }));
-    root.addChild(body, load, health);
+    root.addChild(body, load, health, sick);
     this.parent.addChild(root);
     const sprite: UnitSprite = {
       root,
       glow,
+      shield,
+      sick,
+      shadow,
+      kind: unit.kind,
+      owner: unit.owner,
       body,
       animated,
       ring,
@@ -497,6 +559,8 @@ export class UnitLayer {
       wasMoving: unit.moving,
       lastCooldown: unit.abilityCooldown,
       swing: 0.35,
+      hitTop,
+      hitHalfWidth,
     };
     this.sprites.set(unit.id, sprite);
     return sprite;
