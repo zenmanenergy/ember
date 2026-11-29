@@ -1,10 +1,200 @@
 {
  "version": 1,
- "pages": [],
- "units": {},
- "buildings": {},
- "resources": {},
- "terrain": {},
+ "pages": [
+  "atlas-0.json"
+ ],
+ "units": {
+  "club_fighter": {
+   "anchor": [
+    0.5,
+    0.95
+   ],
+   "team": true,
+   "anims": {
+    "idle": {
+     "frames": 4,
+     "fps": 5,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    }
+   }
+  },
+  "rock_thrower": {
+   "anchor": [
+    0.5,
+    0.95
+   ],
+   "team": true,
+   "anims": {
+    "idle": {
+     "frames": 4,
+     "fps": 5,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    }
+   }
+  },
+  "villager": {
+   "anchor": [
+    0.5,
+    0.919
+   ],
+   "team": true,
+   "anims": {
+    "idle": {
+     "frames": 4,
+     "fps": 5,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    }
+   }
+  },
+  "deer": {
+   "anchor": [
+    0.5,
+    0.794
+   ],
+   "team": false,
+   "anims": {
+    "idle": {
+     "frames": 4,
+     "fps": 5,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    }
+   }
+  }
+ },
+ "buildings": {
+  "garden_e1": {
+   "anchor": [
+    0.5,
+    0.75
+   ],
+   "team": true,
+   "states": [
+    "done",
+    "found"
+   ]
+  },
+  "hearth_e1": {
+   "anchor": [
+    0.5,
+    0.75
+   ],
+   "team": true,
+   "states": [
+    "done",
+    "found",
+    "rubble"
+   ]
+  },
+  "hut_e1": {
+   "anchor": [
+    0.5,
+    0.75
+   ],
+   "team": true,
+   "states": [
+    "done",
+    "found"
+   ]
+  },
+  "stockpile_e1": {
+   "anchor": [
+    0.5,
+    0.75
+   ],
+   "team": true,
+   "states": [
+    "done",
+    "found"
+   ]
+  },
+  "warrior_camp_e1": {
+   "anchor": [
+    0.5,
+    0.75
+   ],
+   "team": true,
+   "states": [
+    "done",
+    "found",
+    "rubble"
+   ]
+  }
+ },
+ "resources": {
+  "berry_bush": {
+   "anchor": [
+    0.5,
+    0.731
+   ],
+   "stages": {
+    "full": 1,
+    "half": 1
+   }
+  },
+  "stone_outcrop": {
+   "anchor": [
+    0.5,
+    0.763
+   ],
+   "stages": {
+    "full": 1,
+    "half": 1
+   }
+  },
+  "tree_pine": {
+   "anchor": [
+    0.5,
+    0.903
+   ],
+   "stages": {
+    "full": 3,
+    "stump": 1
+   }
+  }
+ },
+ "terrain": {
+  "grass": 3
+ },
  "effects": {},
  "projectiles": [],
  "icons": {}
