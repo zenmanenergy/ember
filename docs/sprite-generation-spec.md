@@ -327,6 +327,7 @@ Ships face the same 8 directions as other units and sit on the water: draw the w
 - war_raft: "Isometric pixel art game sprite of a lashed log raft with a small square sail, three archers behind a low wicker screen, magenta band on the sail, sitting on water with a small wake. Earthy palette, light from the top-left, thin dark outline, transparent background."
 - frigate: "Isometric pixel art game sprite of a fast ancient warship with two banks of oars, a bronze ram at the bow, a painted eye on the prow, magenta band on the sail and magenta trim, sitting on water with a small wake. Earthy palette, light from the top-left, thin dark outline, transparent background."
 - battleship: "Isometric pixel art game sprite of a broad heavy warship with a stone-throwing engine on the foredeck and a raised stern castle, magenta band on the sail and magenta trim, sitting on water with a small wake. Earthy palette, light from the top-left, thin dark outline, transparent background."
+- fishing_boat_2 (Bronze-era upgrade) uses the fishing_boat prompt with "larger, with a second net boom" added; transport_2 and transport_3 use the transport prompt with "larger, with a second mast" and "larger still, with a raised deck house" added.
 - Steps 2 and 3 of each ship (galley_2, frigate_3 and so on) use the same prompt with "larger, with a second mast" (step 2) and "larger still, with iron-bound rails and banners" (step 3) added.
 - Later ships ("sitting on water with a small wake. Earthy palette, light from the top-left, thin dark outline, transparent background." ends each prompt):
   - galley_4: "a three-masted galleon with a high stern castle and a row of gun ports, magenta sails band and magenta trim"; galley_5 and galley_6: the same, "larger, with gilded stern carvings" and "larger still, with two gun decks".
@@ -446,39 +447,53 @@ Walls only need _done, _dmg and _rubble states, plus a _found version.
 
 ## 7. Terrain and resources
 
-### 7.1 Terrain tileset
+### 7.1 Terrain tiles
 
-Use the isometric tileset tool, 64 × 32 tiles. Generate each base terrain with transitions to grass:
+Each tile is one flat isometric diamond, 64 × 32 pixels, filling the canvas edge to edge (the corners outside the diamond transparent). The game picks one of 4 variations per tile at random and draws neighbouring tiles of different terrain side by side with no blending, so:
 
-| ID | Description |
-|---|---|
-| grass | short green-gold grass, a few variations |
-| dirt | packed brown earth |
-| sand | pale riverbank sand |
-| shallow_water | clear shallow water over pebbles (walkable) |
-| deep_water | dark blue water (not walkable) |
-| rocky | grey stony ground |
-| forest_floor | darker soil with leaf litter (goes under trees) |
+- Make each variation seamless: any variation must sit next to any other (and next to itself) with no visible seam.
+- Keep the edges of the diamond plain and evenly colored. Put details (pebbles, tufts, cracks) toward the middle so the joins between tiles don't show.
+- No transition tiles: the game doesn't use them.
+- Flat ground only: no objects, no shadows, no light falloff toward an edge. Water is a still picture (no animation).
+- No team color.
 
-Each terrain: 4 plain variations so large areas don't look tiled.
+Files: terrain/<id>_1.png to terrain/<id>_4.png, or one terrain/<id>.png sheet of four 64 × 32 tiles side by side.
 
-### 7.2 Resources (single direction, no team color)
+Prompt for each (put the description in): "Isometric pixel art ground tile, a single flat 64 × 32 diamond seen from the standard isometric angle, <description>, seamless with copies of itself on every edge, even color at the edges, earthy palette, no objects, no shadows, transparent outside the diamond."
 
-Each resource needs depletion stages: full, half, low.
-
-| ID | Canvas | Description |
+| ID | Where it appears | Description for the prompt |
 |---|---|---|
-| tree_pine | 64 × 128 | "tall pine tree" (3 variations, plus a stump) |
-| tree_oak | 96 × 128 | "broad leafy oak tree" (3 variations, plus a stump) |
-| berry_bush | 64 × 64 | "low bush with red berries" (full, half, empty) |
-| stone_outcrop | 128 × 96 | "cluster of grey boulders and flint" (full, half, low) |
-| gold_mine | 128 × 96 | "rocky outcrop with glinting gold veins and nuggets" (full, half, low) |
-| iron_mine | 128 × 96 | "dark reddish rocks with rusty iron ore seams" (full, half, low) |
-| fish_shoal | 64 × 32 | "ripples and fish shadows in deep water", 4-frame loop (food for fishing boats) |
+| grass | most of the map | "short green-gold grass with a few darker blades" |
+| dirt | worn paths and open ground | "packed brown earth with a few small pebbles" |
+| sand | shores, around water | "pale riverbank sand with faint ripples" |
+| shallow_water | along shores; walkable, and boats can sail it | "clear shallow water over pebbles and sand, light blue-green, a few light glints" |
+| deep_water | lakes and sea; boats only | "dark blue deep water with gentle wave highlights" |
+| rocky | high ground | "grey stony ground with scattered flat rocks and gravel" |
+| forest_floor | under woods | "dark soil with fallen leaves and pine needles" |
 
-### 7.3 Decorations (no gameplay effect)
+### 7.2 Resources (one direction, no team color)
 
-Rocks, grass tufts, flowers, fallen logs, animal bones, puddles. 3-4 variations each, 32 × 32 to 64 × 64.
+Trees, bushes and deposits stand on the ground, drawn at the same angle and light as the units, with the base where the ground shadow is (the game lines the bottom of the shadow up with the center of the tile). The game shows a stage by how much is left: full (more than two thirds), half (more than a third), low, then the last stage when it runs out (stump for trees, empty for berry bushes; deposits and fish simply disappear). A stage with no picture falls back to the one before it, so half and low are optional; without a stump or empty picture the spot just clears.
+
+Variations: draw more than one of each stage as <id>_<stage>_1.png, <id>_<stage>_2.png and so on; the game picks one per spot, so a forest of 3 pine variations doesn't look copied. Trees use tree_pine or tree_oak at random per tile.
+
+Prompt for each (put the description in): "Isometric pixel art game sprite of <description>, standing on the ground with a soft shadow at its base. Earthy palette, light from the top-left, thin dark outline, transparent background."
+
+| ID | Canvas | Stages | Description for the prompt |
+|---|---|---|---|
+| tree_pine | 64 × 128 | full (3 variations), stump | "a tall pine tree with layered dark green needles and a straight brown trunk"; stump: "a cut pine stump with a pale top and a few wood chips" |
+| tree_oak | 96 × 128 | full (3 variations), stump | "a broad leafy oak tree with a round green crown and a thick trunk"; stump: "a wide cut oak stump with a pale ringed top and a few wood chips" |
+| berry_bush | 64 × 64 | full, half, empty | full: "a low round green bush covered in red berries"; half: "the same bush with only a few berries left"; empty: "the same bush, bare of berries" |
+| stone_outcrop | 128 × 96 | full, half, low | full: "a cluster of large grey boulders and flint"; half: "a smaller cluster with broken chunks"; low: "a few scattered grey stones" |
+| gold_mine | 128 × 96 | full, half, low | full: "a rocky outcrop with glinting gold veins and nuggets"; half and low: the same, smaller each time |
+| iron_mine | 128 × 96 | full, half, low | full: "dark reddish rocks with rusty iron ore seams"; half and low: the same, smaller each time |
+| fish_shoal | 64 × 32 | full | "ripples on dark blue water with the shadows of a few fish, flat on the water" (a still picture, drawn on top of the water tile, no shadow) |
+
+Deer, boar, mammoths and wolves are animals (section 5), not resources.
+
+### 7.3 Decorations
+
+The game doesn't draw decorations (rocks, tufts, flowers and so on) yet, so skip them for now.
 
 ---
 
@@ -520,7 +535,7 @@ Rocks, grass tufts, flowers, fallen logs, animal bones, puddles. 3-4 variations 
 - Commands: move, attack, stop, gather, build, repair, set rally point, advance era, delete, unload (transports).
 - Improvements (named tech_improve_<stat>): hp (a heart with a plus), attack (a crossed sword and plus), speed (a winged boot), range (an arrow with a long trail).
 - Research buttons look for tech_<tech id> (for example tech_upgrade_phalanx) and show their name as text when there's no icon, so per-tech icons are optional.
-- Era emblems: prehistoric (a hand print), stone (a flint spearhead), copper (a copper axe head), bronze (a bronze crested helmet), dark (a round shield with an iron boss), middle (a castle tower), renaissance (a matchlock gun), imperial (a bicorne hat), industrial (a cog wheel), ww1 (a biplane).
+- Era emblems (era_1 to era_10, in this order): prehistoric (a hand print), stone (a flint spearhead), copper (a copper axe head), bronze (a bronze crested helmet), dark (a round shield with an iron boss), middle (a castle tower), renaissance (a matchlock gun), imperial (a bicorne hat), industrial (a cog wheel), ww1 (a biplane).
 - Abilities (named ability_<id>): battle_cry (a horn with a dark red ring), warcry (an open shouting mouth), convert (a sun disc with rays), shield_wall (overlapping shields), plague (a green skull-shaped cloud), rally (a raised sword with a golden glow).
 
 ---
@@ -561,17 +576,17 @@ Run npm run atlas to pack everything (see tools/atlas/README.md). It reports whi
 
 ---
 
-## 11. Asset count for the first build
+## 11. Asset count
 
-| Group | Items |
-|---|---|
-| Units | 9 (4 prehistoric, 5 stone) for the first build; about 110 in all with sections 4.3-4.8 |
-| Animals | 4 + 4 carcasses |
-| Buildings | 15 + 6 wall pieces |
-| Terrain | 7 types × 4 variations + transitions |
-| Resources | 7 types with stages and variations |
-| Effects | 9 |
-| Projectiles | 6 |
-| UI icons | about 45 |
+| Group | First build | In all (Prehistoric to World War I) |
+|---|---|---|
+| Units | 9 (4 prehistoric, 5 stone) | 106 (sections 4.3-4.8) |
+| Animals | 4 + 4 carcasses | 4 + 4 carcasses |
+| Buildings | 15 + 6 wall pieces | 40 + 6 wall pieces |
+| Terrain | 7 types × 4 variations | the same |
+| Resources | 7 types: trees with 3 variations and a stump, the rest with 1 to 3 stages | the same |
+| Effects | 9 | 13 |
+| Projectiles | 3 | 6 |
+| UI icons | about 45 | 176 (one per unit and building, plus commands, resources, eras, abilities and improvements) |
 
 Order of generation for the earliest playable build: style anchor, villager, club_fighter, rock_thrower, grass, hearth_e1, hut_e1, stockpile_e1, garden_e1, warrior_camp_e1, tree_pine, berry_bush, stone_outcrop, deer. Everything else can be placeholder shapes until it's generated.
