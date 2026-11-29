@@ -293,6 +293,14 @@
    ],
    "team": false,
    "anims": {
+    "carcass": {
+     "frames": 1,
+     "fps": 10,
+     "loop": false,
+     "dirs": [
+      "any"
+     ]
+    },
     "death": {
      "frames": 6,
      "fps": 10,
@@ -349,8 +357,11 @@
    ],
    "team": true,
    "states": [
+    "dmg",
     "done",
-    "found"
+    "found",
+    "half",
+    "rubble"
    ]
   },
   "hearth_e1": {
@@ -360,8 +371,10 @@
    ],
    "team": true,
    "states": [
+    "dmg",
     "done",
     "found",
+    "half",
     "rubble"
    ]
   },
@@ -372,8 +385,39 @@
    ],
    "team": true,
    "states": [
+    "dmg",
     "done",
-    "found"
+    "found",
+    "half",
+    "rubble"
+   ]
+  },
+  "settlement": {
+   "anchor": [
+    0.5,
+    0.75
+   ],
+   "team": true,
+   "states": [
+    "dmg",
+    "done",
+    "found",
+    "half",
+    "rubble"
+   ]
+  },
+  "shrine": {
+   "anchor": [
+    0.5,
+    0.75
+   ],
+   "team": true,
+   "states": [
+    "dmg",
+    "done",
+    "found",
+    "half",
+    "rubble"
    ]
   },
   "stockpile_e1": {
@@ -383,8 +427,11 @@
    ],
    "team": true,
    "states": [
+    "dmg",
     "done",
-    "found"
+    "found",
+    "half",
+    "rubble"
    ]
   },
   "warrior_camp_e1": {
@@ -394,8 +441,10 @@
    ],
    "team": true,
    "states": [
+    "dmg",
     "done",
     "found",
+    "half",
     "rubble"
    ]
   }
@@ -407,8 +456,40 @@
     0.731
    ],
    "stages": {
+    "empty": 1,
     "full": 1,
     "half": 1
+   }
+  },
+  "fish_shoal": {
+   "anchor": [
+    0.5,
+    0.75
+   ],
+   "stages": {
+    "full": 1
+   }
+  },
+  "gold_mine": {
+   "anchor": [
+    0.5,
+    0.856
+   ],
+   "stages": {
+    "full": 1,
+    "half": 1,
+    "low": 1
+   }
+  },
+  "iron_mine": {
+   "anchor": [
+    0.5,
+    0.867
+   ],
+   "stages": {
+    "full": 1,
+    "half": 1,
+    "low": 1
    }
   },
   "stone_outcrop": {
@@ -418,7 +499,18 @@
    ],
    "stages": {
     "full": 1,
-    "half": 1
+    "half": 1,
+    "low": 1
+   }
+  },
+  "tree_oak": {
+   "anchor": [
+    0.5,
+    0.895
+   ],
+   "stages": {
+    "full": 3,
+    "stump": 1
    }
   },
   "tree_pine": {
@@ -441,7 +533,125 @@
   "sand": 4,
   "shallow_water": 4
  },
- "effects": {},
- "projectiles": [],
- "icons": {}
+ "effects": {
+  "blood_hit": {
+   "frames": 4,
+   "fps": 14,
+   "loop": false,
+   "anchor": [
+    0.5,
+    0.5
+   ]
+  },
+  "building_fire": {
+   "frames": 8,
+   "fps": 12,
+   "loop": true,
+   "anchor": [
+    0.5,
+    0.95
+   ]
+  },
+  "construct_dust": {
+   "frames": 6,
+   "fps": 10,
+   "loop": true,
+   "anchor": [
+    0.5,
+    0.95
+   ]
+  },
+  "convert_rays": {
+   "frames": 8,
+   "fps": 12,
+   "loop": false,
+   "anchor": [
+    0.5,
+    0.5
+   ]
+  },
+  "dust_puff": {
+   "frames": 6,
+   "fps": 14,
+   "loop": false,
+   "anchor": [
+    0.5,
+    0.5
+   ]
+  },
+  "era_up_burst": {
+   "frames": 10,
+   "fps": 10,
+   "loop": false,
+   "anchor": [
+    0.5,
+    0.5
+   ]
+  },
+  "hit_spark": {
+   "frames": 4,
+   "fps": 16,
+   "loop": false,
+   "anchor": [
+    0.5,
+    0.5
+   ]
+  },
+  "plague_cloud": {
+   "frames": 8,
+   "fps": 8,
+   "loop": true,
+   "anchor": [
+    0.5,
+    0.5
+   ]
+  },
+  "smoke": {
+   "frames": 8,
+   "fps": 8,
+   "loop": true,
+   "anchor": [
+    0.5,
+    0.95
+   ]
+  }
+ },
+ "projectiles": [
+  "rock"
+ ],
+ "icons": {
+  "ability_convert": "ui/ability_convert.png",
+  "ability_plague": "ui/ability_plague.png",
+  "advance": "ui/advance.png",
+  "attack": "ui/attack.png",
+  "build": "ui/build.png",
+  "club_fighter": "ui/club_fighter.png",
+  "deer": "ui/deer.png",
+  "delete": "ui/delete.png",
+  "era_1": "ui/era_1.png",
+  "food": "ui/food.png",
+  "garden": "ui/garden.png",
+  "gather": "ui/gather.png",
+  "gold": "ui/gold.png",
+  "hearth": "ui/hearth.png",
+  "hut": "ui/hut.png",
+  "iron": "ui/iron.png",
+  "move": "ui/move.png",
+  "population": "ui/population.png",
+  "rally": "ui/rally.png",
+  "repair": "ui/repair.png",
+  "rock_thrower": "ui/rock_thrower.png",
+  "settlement": "ui/settlement.png",
+  "shrine": "ui/shrine.png",
+  "stockpile": "ui/stockpile.png",
+  "stone": "ui/stone.png",
+  "stop": "ui/stop.png",
+  "tech_improve_attack": "ui/tech_improve_attack.png",
+  "tech_improve_hp": "ui/tech_improve_hp.png",
+  "tech_improve_range": "ui/tech_improve_range.png",
+  "tech_improve_speed": "ui/tech_improve_speed.png",
+  "villager": "ui/villager.png",
+  "warrior_camp": "ui/warrior_camp.png",
+  "wood": "ui/wood.png"
+ }
 }
