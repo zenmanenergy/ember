@@ -1,7 +1,8 @@
 {
  "version": 1,
  "pages": [
-  "atlas-0.json"
+  "atlas-0.json",
+  "atlas-1.json"
  ],
  "units": {
   "club_fighter": {
@@ -14,6 +15,174 @@
     "attack": {
      "frames": 6,
      "fps": 10,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "death": {
+     "frames": 6,
+     "fps": 10,
+     "loop": false,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "idle": {
+     "frames": 4,
+     "fps": 5,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "walk": {
+     "frames": 8,
+     "fps": 12,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    }
+   }
+  },
+  "priest": {
+   "anchor": [
+    0.5,
+    0.95
+   ],
+   "team": true,
+   "anims": {
+    "attack": {
+     "frames": 6,
+     "fps": 10,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "cast": {
+     "frames": 8,
+     "fps": 12,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "death": {
+     "frames": 6,
+     "fps": 10,
+     "loop": false,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "idle": {
+     "frames": 4,
+     "fps": 5,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "walk": {
+     "frames": 8,
+     "fps": 12,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    }
+   }
+  },
+  "prophet": {
+   "anchor": [
+    0.5,
+    0.95
+   ],
+   "team": true,
+   "anims": {
+    "attack": {
+     "frames": 6,
+     "fps": 10,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "cast": {
+     "frames": 8,
+     "fps": 12,
      "loop": true,
      "dirs": [
       "s",
@@ -257,6 +426,60 @@
     "mine": {
      "frames": 6,
      "fps": 9,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "walk": {
+     "frames": 8,
+     "fps": 12,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    }
+   }
+  },
+  "war_dog": {
+   "anchor": [
+    0.5,
+    0.794
+   ],
+   "team": true,
+   "anims": {
+    "death": {
+     "frames": 6,
+     "fps": 10,
+     "loop": false,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "idle": {
+     "frames": 4,
+     "fps": 5,
      "loop": true,
      "dirs": [
       "s",
@@ -638,6 +861,8 @@
   "iron": "ui/iron.png",
   "move": "ui/move.png",
   "population": "ui/population.png",
+  "priest": "ui/priest.png",
+  "prophet": "ui/prophet.png",
   "rally": "ui/rally.png",
   "repair": "ui/repair.png",
   "rock_thrower": "ui/rock_thrower.png",
@@ -651,6 +876,7 @@
   "tech_improve_range": "ui/tech_improve_range.png",
   "tech_improve_speed": "ui/tech_improve_speed.png",
   "villager": "ui/villager.png",
+  "war_dog": "ui/war_dog.png",
   "warrior_camp": "ui/warrior_camp.png",
   "wood": "ui/wood.png"
  }
