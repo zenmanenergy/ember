@@ -11,9 +11,54 @@
    ],
    "team": true,
    "anims": {
+    "attack": {
+     "frames": 6,
+     "fps": 10,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "death": {
+     "frames": 6,
+     "fps": 10,
+     "loop": false,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
     "idle": {
      "frames": 4,
      "fps": 5,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "walk": {
+     "frames": 8,
+     "fps": 12,
      "loop": true,
      "dirs": [
       "s",
@@ -35,9 +80,54 @@
    ],
    "team": true,
    "anims": {
+    "attack": {
+     "frames": 6,
+     "fps": 10,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "death": {
+     "frames": 6,
+     "fps": 10,
+     "loop": false,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
     "idle": {
      "frames": 4,
      "fps": 5,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "walk": {
+     "frames": 8,
+     "fps": 12,
      "loop": true,
      "dirs": [
       "s",
@@ -59,9 +149,129 @@
    ],
    "team": true,
    "anims": {
+    "attack": {
+     "frames": 6,
+     "fps": 10,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "build": {
+     "frames": 6,
+     "fps": 9,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "carry-walk": {
+     "frames": 8,
+     "fps": 11,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "chop": {
+     "frames": 6,
+     "fps": 9,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "death": {
+     "frames": 6,
+     "fps": 10,
+     "loop": false,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "forage": {
+     "frames": 6,
+     "fps": 8,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
     "idle": {
      "frames": 4,
      "fps": 5,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "mine": {
+     "frames": 6,
+     "fps": 9,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "walk": {
+     "frames": 8,
+     "fps": 12,
      "loop": true,
      "dirs": [
       "s",
@@ -83,9 +293,39 @@
    ],
    "team": false,
    "anims": {
+    "death": {
+     "frames": 6,
+     "fps": 10,
+     "loop": false,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
     "idle": {
      "frames": 4,
      "fps": 5,
+     "loop": true,
+     "dirs": [
+      "s",
+      "se",
+      "e",
+      "ne",
+      "n",
+      "nw",
+      "w",
+      "sw"
+     ]
+    },
+    "walk": {
+     "frames": 8,
+     "fps": 12,
      "loop": true,
      "dirs": [
       "s",
