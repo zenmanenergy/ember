@@ -245,7 +245,7 @@ The AI picks units with the same damage rules (Server/src/ai/counters.ts), so ch
   7. DOM HUD on top of the canvas
 - Off-screen entities are culled.
 - Team colors are applied at runtime by a palette-swap shader on a reserved color (see the sprite spec), so each unit is drawn once in art and recolored for up to 8 players.
-- Debug overlays toggled with function keys: F1 passability grid, F2 paths, F3 fog off (local view only, the server still enforces fog), F4 performance stats.
+- Debug overlays toggled with function keys: F1 passability grid, F2 paths, F3 fog off (local view only, the server still enforces fog), F4 performance stats and the controls list (both hidden at start).
 
 ---
 

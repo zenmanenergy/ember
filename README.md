@@ -72,7 +72,7 @@ The keys follow Empire Earth where Ember has the same thing.
 | Minimap (bottom left) | Left click or drag to look there, right click to send the selected units (or set a rally point) |
 | Unit portraits (selection panel) | Click to select just that unit, Shift + click to drop it, Ctrl + click for all of that type |
 | Esc | Cancel placing a building or picking a spot, or clear the selection |
-| F1 / F2 / F3 / F4 | Tile grid / unit paths / fog on-off (view only) / debug info (frame rate, ping, data rate) |
+| F1 / F2 / F3 / F4 | Tile grid with the tile under the mouse highlighted / unit paths / fog on-off (view only) / debug info (frame rate, ping, data rate) and the controls list (both hidden at start) |
 | Enter | Chat to everyone in the match: type, then Enter to send or Esc to cancel. While typing, recent messages stay up and the game's keys are off |
 | Resign (top bar) | Give up the match (click twice to confirm) |
 | Results (top bar) | The end-of-match stats again, after Keep watching. Appears once you're out or the match is over |

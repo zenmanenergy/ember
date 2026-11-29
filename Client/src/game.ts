@@ -563,7 +563,10 @@ export class Game {
       const size = this.map.size;
       this.hoverTile = tile.x >= 0 && tile.y >= 0 && tile.x < size && tile.y < size ? tile : null;
     }
-    this.overlay.setHover(this.hoverTile);
+    // The plain tile highlight is only for the F1 debug view; placing a building shows its own footprint.
+    this.overlay.setHover(this.overlay.gridVisible ? this.hoverTile : null);
+    // The unit under the mouse gets a ring (only a direct hit, not a near miss).
+    this.unitLayer.hovered = mouse && this.input.mouseOnMap && !this.placement.active ? (this.selection.unitAt(mouse, false, 0) ?? 0) : 0;
   }
 
   /** Victory or defeat screen. Shown once; a later win replaces an earlier one only if it changes. */

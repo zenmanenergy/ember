@@ -1,4 +1,5 @@
 // F4 performance and debug readout (bottom left) and the controls hint (bottom right).
+// Both start hidden; F4 shows and hides them together.
 
 import { el } from './dom';
 
@@ -42,8 +43,9 @@ export class DebugOverlay {
       el('br'),
       'Screen edge / arrows / middle drag: scroll    Wheel or [ ]: zoom    Space: last alert    Enter: chat    Alt + Enter: full screen',
       el('br'),
-      'F1: grid    F2: paths    F3: fog (view only)    F4: debug info',
+      'F1: grid    F2: paths    F3: fog (view only)    F4: debug info and this list',
     );
+    this.visible = false;
   }
 
   get visible(): boolean {
@@ -52,6 +54,7 @@ export class DebugOverlay {
 
   set visible(visible: boolean) {
     this.root.style.display = visible ? '' : 'none';
+    this.help.style.display = visible ? '' : 'none';
   }
 
   /** Updates the text a few times per second (updating every frame wastes time on layout). */

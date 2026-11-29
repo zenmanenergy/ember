@@ -237,6 +237,8 @@ export class UnitLayer {
   private readonly corpses: Corpse[] = [];
   private time = 0;
 
+  /** The unit under the mouse (0 for none): a fainter ring and its health bar. */
+  hovered = 0;
   /** Selected unit ids (owned by the selection input). */
   selected: ReadonlySet<number> = new Set();
 
@@ -298,13 +300,15 @@ export class UnitLayer {
       sprite.lastCooldown = unit.abilityCooldown;
 
       const selected = this.selected.has(unit.id);
-      sprite.ring.visible = selected;
+      const hovered = unit.id === this.hovered;
+      sprite.ring.visible = selected || hovered;
+      sprite.ring.alpha = selected ? 1 : 0.6;
       sprite.glow.visible = unit.buffed;
       if (unit.buffed) sprite.glow.alpha = 0.55 + Math.sin(this.time * 10 + unit.id) * 0.25;
       sprite.shield.visible = unit.shielded;
       sprite.sick.visible = unit.plagued;
       if (unit.plagued) sprite.sick.alpha = 0.5 + Math.sin(this.time * 4 + unit.id) * 0.25;
-      this.drawHealth(sprite, unit, selected);
+      this.drawHealth(sprite, unit, selected || hovered);
     }
 
     this.updateCorpses(deltaMs);

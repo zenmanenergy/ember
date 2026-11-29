@@ -62,7 +62,7 @@ Each stage ends with something playable or testable.
 - War Cry: your units within 6 tiles do 40% more damage for 12 s; 60 s cooldown
 - New buildings: Hunter's Lodge (Bow Hunters), Shrine (Shamans), Watchtower (shoots enemies within 7 tiles, ignores animals), Palisade walls
 - Walls: press on the first tile and drag to the last (up to 40 tiles); blocked tiles are skipped and the line stops when wood runs out; villagers build the line piece by piece. Wall pieces join up with their neighbors
-- Buttons in two keyboard rows: Q W E R T, then A D F G H. Things from a later era show which era they need
+- Buttons in two keyboard rows: Q W E R T, then A D F G H. Things from a later era are hidden until you reach it
 - Protocol version 5
 
 ## Stage 6 - AI opponent (done)

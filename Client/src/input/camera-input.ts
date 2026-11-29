@@ -33,6 +33,8 @@ const PAN_KEYS: Record<string, [number, number]> = {
 export class CameraInput {
   /** Mouse position in canvas pixels, or null when outside the window. */
   mouse: { x: number; y: number } | null = null;
+  /** Whether the mouse is over the game itself, not a HUD panel on top of it. */
+  mouseOnMap = false;
 
   /** Set whenever the player moves the camera by hand (so following a unit stops). */
   movedByHand = false;
@@ -92,6 +94,7 @@ export class CameraInput {
       (event) => {
         const rect = canvas.getBoundingClientRect();
         this.mouse = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+        this.mouseOnMap = event.target === canvas;
         if (this.dragging) {
           this.camera.pan(-event.movementX, -event.movementY);
           this.movedByHand = true;

@@ -1,4 +1,4 @@
-// Ground overlays: the highlighted tile under the mouse and the F1 debug grid.
+// Ground overlays for the F1 debug view: the grid and the tile under the mouse.
 
 import { Container, Graphics } from 'pixi.js';
 import { diamond, worldToScene } from './iso';

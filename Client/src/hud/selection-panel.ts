@@ -14,7 +14,7 @@
 // each with its icon and its hotkey letter
 // (a letter from its name, as in Empire Earth: see input/hotkey-map.ts);
 // hovering one shows a card with its cost, role and stats.
-// Shift-click (or Shift + key) trains 5. Things from a later era show which era they need.
+// Shift-click (or Shift + key) trains 5. Things from a later era are hidden until you reach it.
 // The panel only rebuilds when something it shows changes.
 
 import {
@@ -351,16 +351,15 @@ export class SelectionPanel {
     if (counts.has(unitKind('villager'))) {
       const have = resourcesOf(state.stats);
       const buildable = BUILDING_TYPES.map((type, kind) => ({ type, kind }))
-        .filter(({ type }) => type.buildSlot >= 0 && !(type.retireEra !== undefined && state.era >= type.retireEra))
+        .filter(({ type }) => type.buildSlot >= 0 && type.era <= state.era && !(type.retireEra !== undefined && state.era >= type.retireEra))
         .sort((a, b) => a.type.buildSlot - b.type.buildSlot);
       for (const { type, kind } of buildable) {
-        const locked = type.era > state.era;
         const nearName = type.near ? (BUILDING_TYPES.find((b) => b.id === type.near?.id)?.name ?? type.near.id) : '';
-        const note = locked ? `Needs the ${eraName(type.era)}` : type.near ? `Within ${type.near.range} tiles of a ${nearName}` : '';
+        const note = type.near ? `Within ${type.near.range} tiles of a ${nearName}` : '';
         entries.push({
           name: type.name,
-          note: locked ? eraName(type.era) : costText(type.cost),
-          enabled: !locked && canAfford(have, type.cost),
+          note: costText(type.cost),
+          enabled: canAfford(have, type.cost),
           action: () => this.handlers.build(kind),
           extraClass: type.wonder ? 'wonder' : '',
           iconId: type.id,
@@ -454,14 +453,13 @@ export class SelectionPanel {
     const queue = building.queue ?? [];
     const entries: Entry[] = [];
 
-    // Units it trains now; the next era's base units show locked. Upgrades not yet researched show as research instead.
+    // Units it trains now (later eras' units are hidden). Upgrades not yet researched show as research instead.
     for (const id of type.trains) {
       const kind = unitKind(id);
       const base = UNIT_TYPES[kind];
       if (!base) continue;
       const trainable = state.research.canTrain(kind, state.era);
-      const nextEra = base.era === state.era + 1 && !base.upgradeOf;
-      if (!trainable && !nextEra) continue;
+      if (!trainable) continue;
       const unit = state.research.unit(kind);
       let note = costText(unit.cost);
       let enabled = canAfford(have, unit.cost);
@@ -496,7 +494,7 @@ export class SelectionPanel {
     const queuedTechs = new Set(queue.filter((entry) => entry >= RESEARCH_QUEUE_BASE && entry < RESEARCH_QUEUE_BASE + TECHS.length).map((e) => e - RESEARCH_QUEUE_BASE));
     TECHS.forEach((tech, index) => {
       if (!tech.buildings.includes(type.id) || state.research.has(index) || queuedTechs.has(index)) return;
-      if (tech.era > state.era + 1) return;
+      if (tech.era > state.era) return;
       if (tech.requires) {
         const need = techIndex(tech.requires);
         if (!state.research.has(need) && !queuedTechs.has(need)) return;
@@ -531,7 +529,7 @@ export class SelectionPanel {
       const target = buildingType(upgrade);
       const cost = target.upgradeCost ?? target.cost;
       const locked = target.era > state.era;
-      if (target.era <= state.era + 1) {
+      if (target.era <= state.era) {
         entries.push({
           name: `Upgrade to ${target.name}`,
           note: locked ? eraName(target.era) : costText(cost),
