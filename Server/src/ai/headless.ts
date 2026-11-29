@@ -73,7 +73,39 @@ export interface HeadlessOptions {
   onMinute?: (minute: number, world: World, ai: Map<number, string>) => void;
 }
 
+/** Ticks between pauses in the async runs (30 game seconds, well under a second of work). */
+const YIELD_EVERY = 30 * TICK_RATE;
+
+/** Runs a match start to finish without stopping. */
 export function runHeadless(options: HeadlessOptions): HeadlessResult {
+  return finish(headlessSteps(options));
+}
+
+/**
+ * The same match, pausing every 30 game seconds so the event loop can run.
+ * The tests use this: a long match that never pauses blocks vitest's worker,
+ * which then times out reporting to the main process.
+ */
+export function runHeadlessAsync(options: HeadlessOptions): Promise<HeadlessResult> {
+  return finishAsync(headlessSteps(options));
+}
+
+function finish<T>(steps: Generator<void, T>): T {
+  for (;;) {
+    const next = steps.next();
+    if (next.done) return next.value;
+  }
+}
+
+async function finishAsync<T>(steps: Generator<void, T>): Promise<T> {
+  for (;;) {
+    const next = steps.next();
+    if (next.done) return next.value;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+function* headlessSteps(options: HeadlessOptions): Generator<void, HeadlessResult> {
   const settings = createMapSettings(options.seed, options.players.length);
   const map = generateMap(settings);
   const slots = slotsForPlayers(options.players.length, settings.layout);
@@ -119,6 +151,7 @@ export function runHeadless(options: HeadlessOptions): HeadlessResult {
       const states = new Map(ais.map((ai) => [ai.playerId, ai.describe()]));
       options.onMinute(world.tick / (60 * TICK_RATE), world, states);
     }
+    if (world.tick % YIELD_EVERY === 0) yield;
   }
 
   const sorted = [...tickTimes].sort((a, b) => a - b);
@@ -150,6 +183,15 @@ export function runHeadless(options: HeadlessOptions): HeadlessResult {
  * simulation is deterministic.
  */
 export function replay(log: MatchLog): World {
+  return finish(replaySteps(log));
+}
+
+/** replay, pausing every 30 game seconds (see runHeadlessAsync). */
+export function replayAsync(log: MatchLog): Promise<World> {
+  return finishAsync(replaySteps(log));
+}
+
+function* replaySteps(log: MatchLog): Generator<void, World> {
   const map = generateMap(log.settings);
   const world = createWorld(
     map,
@@ -165,6 +207,7 @@ export function replay(log: MatchLog): World {
       next++;
     }
     stepWorld(world);
+    if (world.tick % YIELD_EVERY === 0) yield;
   }
   return world;
 }

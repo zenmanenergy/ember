@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TICK_RATE } from '@ember/shared';
 import type { ServerMessage } from '@ember/shared';
-import { replay, fingerprint, runHeadless } from '../src/ai/headless';
+import { replayAsync, fingerprint, runHeadlessAsync } from '../src/ai/headless';
 import { counterWeights, logEdge } from '../src/ai/counters';
 import { unitKind } from '@ember/shared';
 import { parseCommand } from '../src/net/validate';
@@ -16,8 +16,8 @@ const minutes = (ticks: number) => ticks / TICK_RATE / 60;
 describe('AI players', () => {
   it(
     'grows its economy, reaches the Stone era and beats a player who does nothing',
-    () => {
-      const result = runHeadless({ seed: 11, players: ['normal', 'idle'], maxMinutes: 25 });
+    async () => {
+      const result = await runHeadlessAsync({ seed: 11, players: ['normal', 'idle'], maxMinutes: 25 });
       const ai = result.players[0]!;
       expect(result.winners).toEqual([1]);
       expect(ai.era).toBeGreaterThanOrEqual(2);
@@ -29,8 +29,8 @@ describe('AI players', () => {
 
   it(
     'only sends commands that pass the same checks as a human player',
-    () => {
-      const result = runHeadless({ seed: 12, players: ['hard', 'easy'], maxMinutes: 12 });
+    async () => {
+      const result = await runHeadlessAsync({ seed: 12, players: ['hard', 'easy'], maxMinutes: 12 });
       expect(result.log.commands.length).toBeGreaterThan(100);
       for (const { command } of result.log.commands) expect(parseCommand(command)).toEqual(command);
       const kinds = new Set(result.log.commands.map((record) => record.command.type));
@@ -41,13 +41,13 @@ describe('AI players', () => {
 
   it(
     'plays the same match every time from a seed, and the command log replays it exactly',
-    () => {
-      const a = runHeadless({ seed: 13, players: ['normal', 'hard'], maxMinutes: 10 });
-      const b = runHeadless({ seed: 13, players: ['normal', 'hard'], maxMinutes: 10 });
+    async () => {
+      const a = await runHeadlessAsync({ seed: 13, players: ['normal', 'hard'], maxMinutes: 10 });
+      const b = await runHeadlessAsync({ seed: 13, players: ['normal', 'hard'], maxMinutes: 10 });
       expect(a.log.fingerprint).toBe(b.log.fingerprint);
       expect(a.log.commands.length).toBe(b.log.commands.length);
       // Through JSON, as the runner saves it.
-      const world = replay(JSON.parse(JSON.stringify(a.log)));
+      const world = await replayAsync(JSON.parse(JSON.stringify(a.log)));
       expect(fingerprint(world)).toBe(a.log.fingerprint);
     },
     LONG,
@@ -55,8 +55,8 @@ describe('AI players', () => {
 
   it(
     'Normal beats Easy',
-    () => {
-      const result = runHeadless({ seed: 14, players: ['easy', 'normal'], maxMinutes: 45 });
+    async () => {
+      const result = await runHeadlessAsync({ seed: 14, players: ['easy', 'normal'], maxMinutes: 45 });
       expect(result.winners).toEqual([2]);
       expect(result.tickMs.p99).toBeLessThan(10);
     },
@@ -117,7 +117,7 @@ describe('computer players in the lobby', () => {
 describe('computer players on the server', () => {
   it(
     'play inside a real match: their commands go through the match loop like anyone else\'s',
-    () => {
+    async () => {
       const settings = createMapSettings(15, 3);
       const sent: Array<{ playerId: number; message: ServerMessage }> = [];
       const match = new Match(
@@ -132,7 +132,11 @@ describe('computer players on the server', () => {
       );
       // Run the loop by hand: 8 minutes of ticks.
       const step = (match as unknown as { step(): void }).step.bind(match);
-      for (let i = 0; i < 8 * 60 * TICK_RATE; i++) step();
+      for (let i = 0; i < 8 * 60 * TICK_RATE; i++) {
+        step();
+        // Let the event loop run now and then, so vitest's worker can report in.
+        if (i % (30 * TICK_RATE) === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      }
       const world = match.world;
       const players = new Map(world.players.map((p) => [p.id, p]));
       expect(players.get(2)!.era).toBe(2);
@@ -172,8 +176,8 @@ describe('AI counter-picking', () => {
 
   it(
     'reaches the later eras in a long game',
-    () => {
-      const result = runHeadless({ seed: 7, players: ['hard', 'normal'], maxMinutes: 40 });
+    async () => {
+      const result = await runHeadlessAsync({ seed: 7, players: ['hard', 'normal'], maxMinutes: 40 });
       expect(Math.max(...result.players.map((p) => p.era))).toBeGreaterThanOrEqual(4);
     },
     LONG,
